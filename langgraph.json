@@ -1,0 +1,10 @@
+{
+  "dependencies": ["."],
+  "graphs": {
+    "venture_ceo": "./src/venturegraph/graph/ceo_graph.py:studio_graph",
+    "content_media_pack": "./src/venturegraph/packs/content_media/graph.py:graph",
+    "quant_research_pack": "./src/venturegraph/packs/quant_research/graph.py:graph",
+    "opportunity_discovery_pack": "./src/venturegraph/packs/opportunity_discovery/graph.py:graph"
+  },
+  "env": ".env"
+}

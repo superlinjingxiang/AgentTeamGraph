@@ -1,0 +1,80 @@
+# Open-Source Demo Portfolio Configuration (Fictional Solo Founder Example)
+# Copy to .local/portfolio.yaml or run `vg init --from-github <username>` to generate your private profile.
+
+founder_name: "Demo Solo Builder"
+timezone: "Asia/Shanghai"
+weekly_hours_budget: 20
+
+north_star:
+  target_monthly_revenue: 30000
+  current_monthly_revenue: 4200
+  currency: "CNY"
+  target_date: "2027-06-30"
+  notes: "Prioritize cashflow proximity and repeatable distribution over premature refactoring."
+
+github:
+  owner: "demo-builder"
+  use_gh_cli: false
+  include_private: false
+
+tracks:
+  - id: "content_matrix"
+    name: "Vertical Creator & Content Matrix"
+    pack: "content_media"
+    priority: 1
+    weekly_hours_cap: 9
+    target_monthly_revenue: 15000
+    current_monthly_revenue: 3200
+    monetization_model: "Sponsored video templates, affiliate buying guides, creator lead-gen"
+    repos:
+      - name: "demo-creator-studio"
+        role: "Content scripts, checklists, and publishing pipeline"
+        source: "demo"
+      - name: "demo-topic-radar"
+        role: "Automated topic trend & keyword search index scraper"
+        source: "demo"
+      - name: "demo-gear-guide"
+        role: "Comparison database web MVP for affiliate conversion"
+        source: "demo"
+
+  - id: "quant_lab"
+    name: "Systematic Quant Research Lab"
+    pack: "quant_research"
+    priority: 2
+    weekly_hours_cap: 7
+    target_monthly_revenue: 10000
+    current_monthly_revenue: 1000
+    monetization_model: "Disciplined research & paper-validated strategy signals (no auto live execution)"
+    repos:
+      - name: "demo-quant-workbench"
+        role: "Spec-driven stock & ETF backtesting and analytics platform"
+        source: "demo"
+
+  - id: "third_track_discovery"
+    name: "Track 3: New Cashflow Discovery"
+    pack: "opportunity_discovery"
+    priority: 3
+    weekly_hours_cap: 4
+    target_monthly_revenue: 5000
+    current_monthly_revenue: 0
+    monetization_model: "Low-cost SEO micro-tools & open-source leverage"
+    repos:
+      - name: "demo-tax-calculator"
+        role: "Static SEO calculator web app with analytics ready for ad/affiliate launch"
+        source: "demo"
+
+adapters:
+  default_coding_adapter: "execplan_export"
+  github_issues_enabled: true
+  cli_agent:
+    command: "codex"
+    args_template: ["exec", "{prompt_file}"]
+    working_dir_policy: "repo_local_path"
+  local_tools:
+    - id: "topic_index_scan"
+      description: "Query trending keywords in dry-run safe mode"
+      command: "python"
+      args_template: ["-c", "print('Demo topic index scan for:', '{keywords}')"]
+      allow_write: false
+      timeout_seconds: 30
+  mcp_servers: []
