@@ -1,0 +1,58 @@
+name: Daily Traffic & Activity Digest
+
+on:
+  schedule:
+    # Runs daily at 01:00 UTC (09:00 Asia/Shanghai)
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+    inputs:
+      force_send:
+        description: "Send digest email even if there is no new activity"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  traffic-digest:
+    if: github.repository == 'superlinjingxiang/AgentTeamGraph'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore rolling traffic history cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .traffic_state
+          key: traffic-digest-${{ github.run_id }}
+          restore-keys: |
+            traffic-digest-
+
+      - name: Collect GitHub traffic & send email on new activity
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TRAFFIC_PAT: ${{ secrets.TRAFFIC_PAT }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}
+          STATE_FILE: .traffic_state/history.json
+          FORCE_SEND: ${{ github.event_name == 'workflow_dispatch' && inputs.force_send || 'false' }}
+        run: python3 scripts/traffic_digest.py
+
+      - name: Save updated traffic history cache
+        uses: actions/cache/save@v4
+        with:
+          path: .traffic_state
+          key: traffic-digest-${{ github.run_id }}
+
+      - name: Archive traffic history JSON artifact (90 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: traffic-history-${{ github.run_id }}
+          path: .traffic_state/history.json
+          retention-days: 90

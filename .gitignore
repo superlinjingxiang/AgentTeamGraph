@@ -1,5 +1,6 @@
 # Private local portfolio profiles, SQLite databases, and generated artifacts
 .local/
+.traffic_state/
 .env
 .env.*
 !.env.example
