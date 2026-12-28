@@ -41,10 +41,23 @@ class PromptSubAgentRunner:
         self,
         router: ModelRouter | None = None,
         policy: PolicyEngine | None = None,
+        deep_runner: Any | None = None,
     ) -> None:
         self.router = router
         self.policy = policy or PolicyEngine()
         self._pack_registry = PackRegistry()
+        self._deep_runner = deep_runner
+
+    def _get_deep_runner(self) -> Any:
+        if self._deep_runner is None:
+            from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
+
+            self._deep_runner = DeepAgentTeamLeadRunner(
+                router=self.router,
+                policy=self.policy,
+                fallback_runner=self,
+            )
+        return self._deep_runner
 
     async def run_assignment(
         self,
@@ -56,6 +69,35 @@ class PromptSubAgentRunner:
         demo_mode: bool = False,
     ) -> AgentFeedback:
         """Validate assignment path scope, run scoped specialist work, and enforce timeout."""
+        if agent.execution_mode == ExecutionMode.DEEP_AGENT:
+            deep_runner = self._get_deep_runner()
+            result: AgentFeedback = await deep_runner.run_assignment(
+                mission=mission,
+                agent=agent,
+                assignment=assignment,
+                telemetry=telemetry,
+                demo_mode=demo_mode,
+            )
+            return result
+
+        return await self.run_prompt_assignment(
+            mission=mission,
+            agent=agent,
+            assignment=assignment,
+            telemetry=telemetry,
+            demo_mode=demo_mode,
+        )
+
+    async def run_prompt_assignment(
+        self,
+        *,
+        mission: MissionSpec,
+        agent: AgentSpec,
+        assignment: AgentAssignment,
+        telemetry: list[RepoTelemetry] | None = None,
+        demo_mode: bool = False,
+    ) -> AgentFeedback:
+        """Run the built-in LangGraph prompt/pack specialist path with PolicyEngine and timeout."""
         # Always enforce assignment path containment before running anything.
         self.policy.validate_assignment(mission, agent, assignment)
 

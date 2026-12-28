@@ -12,6 +12,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
+from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
 from agentteamgraph.agents.manager import AgentManagerService
 from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
 from agentteamgraph.core.config import RuntimeSettings, load_portfolio_config
@@ -45,6 +46,7 @@ from agentteamgraph.core.schemas import (
     RevenueEntry,
     RevenueGoal,
     RiskLevel,
+    SubAgentProfile,
     TaskBacklogSummary,
     TrackConfig,
     TrackDiagnosis,
@@ -92,6 +94,7 @@ _ALLOWED_MSGPACK_MODULES = [
         WorkspaceAccessMode,
         WorkspaceMount,
         ExecutionBudget,
+        SubAgentProfile,
         AgentSpec,
         AgentAssignment,
         AgentFeedback,
@@ -137,6 +140,11 @@ class AgentTeamRuntime:
         self.policy_engine = PolicyEngine()
         self.agent_manager = AgentManagerService(self.app_store, policy=self.policy_engine)
         self.prompt_runner = PromptSubAgentRunner(router=self.router, policy=self.policy_engine)
+        self.deep_runner = DeepAgentTeamLeadRunner(
+            router=self.router,
+            policy=self.policy_engine,
+            fallback_runner=self.prompt_runner,
+        )
 
     async def initialize(self) -> None:
         await self.app_store.initialize()
@@ -469,13 +477,22 @@ class AgentTeamRuntime:
             if mission.workspaces
             else []
         )
-        feedback = await self.prompt_runner.run_assignment(
-            mission=mission,
-            agent=agent,
-            assignment=assignment,
-            telemetry=telemetry,
-            demo_mode=self.demo,
-        )
+        if agent.execution_mode == ExecutionMode.DEEP_AGENT:
+            feedback = await self.deep_runner.run_assignment(
+                mission=mission,
+                agent=agent,
+                assignment=assignment,
+                telemetry=telemetry,
+                demo_mode=self.demo,
+            )
+        else:
+            feedback = await self.prompt_runner.run_assignment(
+                mission=mission,
+                agent=agent,
+                assignment=assignment,
+                telemetry=telemetry,
+                demo_mode=self.demo,
+            )
         await self.app_store.update_assignment_feedback(assignment.assignment_id, feedback)
 
         next_status = (
@@ -499,6 +516,7 @@ class AgentTeamRuntime:
                 force_demo=self.demo,
                 artifacts_dir=self.artifacts_dir,
                 runner=self.prompt_runner,
+                deep_runner=self.deep_runner,
                 policy=self.policy_engine,
             )
             snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
@@ -545,6 +563,7 @@ class AgentTeamRuntime:
                 force_demo=self.demo,
                 artifacts_dir=self.artifacts_dir,
                 runner=self.prompt_runner,
+                deep_runner=self.deep_runner,
                 policy=self.policy_engine,
             )
             config = {"configurable": {"thread_id": tid}}
@@ -595,6 +614,7 @@ class AgentTeamRuntime:
                 force_demo=self.demo,
                 artifacts_dir=self.artifacts_dir,
                 runner=self.prompt_runner,
+                deep_runner=self.deep_runner,
                 policy=self.policy_engine,
             )
             config = {"configurable": {"thread_id": thread_id}}

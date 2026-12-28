@@ -6,9 +6,10 @@
 
 **AgentTeamGraph** is an open-source **LangGraph multi-agent executive control plane**. Give a top-level decision team minimal inputs — **prompts defining roles, goals, and local workspace paths** — and let it dynamically spawn and manage scoped sub-agents across projects, iterate in a bounded autonomous feedback loop, delegate execution through pluggable Layer-2 adapters, and gate every write-capable spawn or external side effect behind durable human-in-the-loop (HITL) approvals.
 
-> **Project Status (`v0.2.0` Released → `v0.3.0` Roadmap)**
-> - **Implemented (`v0.2.0` — Live in `main`)**: Generic `MissionSpec` & `AgentSpec`, `PolicyEngine` (local workspace path sandboxing + monotonic permission attenuation), `AgentManagerService` (runtime spawn / update / cascade-terminate), `orchestrator_graph.py` bounded autonomous feedback loop (`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`), `LocalWorkspaceScanner`, declarative `software_delivery` & `research_team` presets + migrated `solo_founder` preset, `atg mission` / `atg agent` CLI, 9 `atg_*` MCP tools (17 total on `atg mcp` with 8 `atg_portfolio_*` solo-founder tools), and v0.2 REST API + HITL approval resume. See the architecture specs: [v0.2 Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md) | [v0.2 架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md).
-> - **Planned (`v0.3.0`)**: Web UI `MissionPromptBar` + live `AgentTreePanel` org chart, GIF demo & launch polish.
+> **Project Status (`v0.2.0` Released in `main` → `v0.3.0-dev` on `dev`)**
+> - **Implemented (`v0.2.0` — Live in `main`)**: Generic `MissionSpec` & `AgentSpec`, `PolicyEngine` (local workspace path sandboxing + monotonic permission attenuation), `AgentManagerService` (runtime spawn / update / cascade-terminate), `orchestrator_graph.py` bounded autonomous feedback loop (`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`), `LocalWorkspaceScanner`, declarative `software_delivery` & `research_team` presets + migrated `solo_founder` preset, `atg mission` / `atg agent` CLI, 9 `atg_*` MCP tools (17 total on `atg mcp` with 8 `atg_portfolio_*` solo-founder tools), and v0.2 REST API + HITL approval resume. See the architecture specs: [Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md) | [架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md).
+> - **Implemented (`v0.3.0-dev` — Active on `dev` branch)**: 3-Tier **Deep Agents Team Lead** runtime (`ExecutionMode.DEEP_AGENT` with optional `uv sync --extra deepagents` / `deepagents[quickjs]`, `SubAgentProfile`, QuickJS `CodeInterpreterMiddleware` `task()` fan-out + `FilesystemPermission` bridged from `PolicyEngine`), flagship `deep_engineering_team` preset, and CLI/MCP exposure (`atg agent spawn --execution-mode deep_agent --members-json ...`, `atg_spawn_agent`).
+> - **Planned (`v0.3.0` remaining)**: Web UI `MissionPromptBar` + live `AgentTreePanel` org chart, GIF demo & launch polish.
 
 ---
 
@@ -56,7 +57,41 @@ flowchart LR
     Report --> END(["END"])
 ```
 
-The `v0.1.0` Solo-Founder portfolio workflow (`solo_founder_ceo` graph, Track Packs, `atg demo` / `atg init` / `atg plan` CLI, and `atg_portfolio_*` MCP tools) remains fully preserved alongside `v0.2.0`, with its preset migrated into `src/agentteamgraph/presets/solo_founder/` alongside the declarative `software_delivery` and `research_team` presets.
+The `v0.1.0` Solo-Founder portfolio workflow (`solo_founder_ceo` graph, Track Packs, `atg demo` / `atg init` / `atg plan` CLI, and `atg_portfolio_*` MCP tools) remains fully preserved alongside `v0.2.0`, with its preset migrated into `src/agentteamgraph/presets/solo_founder/` alongside the declarative `software_delivery`, `research_team`, and `deep_engineering_team` (`v0.3.0-dev`) presets.
+
+### 3-Tier Deep Agents Team Lead Architecture (`v0.3.0-dev` — `dev` branch)
+
+When `execution_mode="deep_agent"` is selected (as in the flagship `deep_engineering_team` preset), AgentTeamGraph composes a **3-tier execution hierarchy** where L1 Team Leads run inside LangChain **Deep Agents** (`deepagents[quickjs]`) under strict L0 `PolicyEngine` bounds:
+
+```mermaid
+flowchart TD
+    L0["L0: AgentTeamGraph Executive Control Plane (LangGraph StateGraph + PolicyEngine + HITL + AppStore)"]
+    L0 -->|"Send() Fan-Out + Attenuated FilesystemPermission"| L1A["L1: Architecture & Security Lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+    L0 -->|"Send() Fan-Out + Attenuated FilesystemPermission"| L1B["L1: QA & Release Lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+
+    L1A -->|"Parallel task() Fan-Out"| L2A1["L2: code_reviewer (SubAgentProfile)"]
+    L1A -->|"Parallel task() Fan-Out"| L2A2["L2: security_auditor (SubAgentProfile)"]
+
+    L1B -->|"Parallel task() Fan-Out"| L2B1["L2: test_gap_analyst (SubAgentProfile)"]
+    L1B -->|"Parallel task() Fan-Out"| L2B2["L2: release_checker (SubAgentProfile)"]
+
+    L1A -->|"Structured AgentFeedback + Proposed WorkOrders"| Eval["L0: feedback_evaluator & Fail-Closed HITL Gate"]
+    L1B -->|"Structured AgentFeedback + Proposed WorkOrders"| Eval
+    Eval -->|"Approved WorkOrders"| L2Adapters["Layer-2 Worker Adapters (ExecPlan / GitHubIssue / CliAgent / LocalTool / MCP)"]
+```
+
+---
+
+## How AgentTeamGraph Relates to LangGraph & Deep Agents
+
+AgentTeamGraph does **not** compete with LangGraph or Deep Agents — it sits at the **executive control-plane layer** on top of both so you can govern multiple workspaces, persistent agent org trees, and heterogeneous tools safely:
+
+| Dimension | **LangGraph** | **Deep Agents (`deepagents`)** | **AgentTeamGraph** |
+| --- | --- | --- | --- |
+| **Layer / Scope** | Stateful graph runtime & durable execution engine | Deep single-team agent harness (middleware + subagent fan-out) | Multi-workspace **Executive Control Plane** & governance plane |
+| **Core Primitives** | `StateGraph`, `Send()`, `Command`, `interrupt()`, `AsyncSqliteSaver` | Planning/filesystem tools, QuickJS `CodeInterpreterMiddleware` `task()` fan-out, `FilesystemPermission` | `MissionSpec`, `AgentSpec`, persistent org tree (`AppStore`), `PolicyEngine`, fail-closed HITL, Layer-2 adapters |
+| **Primary Role** | Durable state transitions, parallelism, checkpointing & resume | Deep multi-step reasoning, code/file exploration & L1→L2 subagent delegation inside a team | Cross-project orchestration, monotonic permission attenuation (`child <= parent`), runtime spawn/update/terminate & Zero-Key MCP |
+| **How They Compose** | Powers AgentTeamGraph's L0 `orchestrator_graph.py` loop & HITL persistence | Powers L1 Team Leads (`ExecutionMode.DEEP_AGENT`) with L2 `SubAgentProfile` members | Coordinates L1 Deep Agent leads, prompt agents, preset subgraphs & external CLI/GitHub/MCP adapters under one audit trail |
 
 ---
 
@@ -68,21 +103,24 @@ Requires **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/).
 git clone https://github.com/superlinjingxiang/AgentTeamGraph.git
 cd AgentTeamGraph
 uv sync --extra dev
+
+# Optional (v0.3.0-dev on `dev` branch): install Deep Agents + QuickJS CodeInterpreterMiddleware
+uv sync --extra deepagents
 ```
 
-### Mode A: `v0.2.0` Prompt-Driven Mission CLI (Zero-Key Offline `--demo` or Live LLM)
+### Mode A: `v0.2.0` / `v0.3.0-dev` Prompt-Driven Mission CLI (Zero-Key Offline `--demo` or Live LLM)
 
-Launch a hierarchical mission against any local workspace using built-in declarative presets (`software_delivery`, `research_team`, `solo_founder`):
+Launch a hierarchical mission against any local workspace using built-in declarative presets (`software_delivery`, `research_team`, `solo_founder`, and `deep_engineering_team` on `dev`):
 
 ```bash
-# 1. Inspect available v0.2 domain presets
+# 1. Inspect available domain presets (includes 3-tier `deep_engineering_team` on `dev`)
 uv run atg mission presets
 
 # 2. Initialize a mission + root executive + preset sub-agents (omit --demo to use live LLMs)
 uv run atg mission init \
-  --prompt "Act as Tech Lead and audit this repo for architecture and test gaps" \
+  --prompt "Act as VP of Engineering and run a 3-tier architecture, security, QA, and release audit" \
   --workspace . \
-  --preset software_delivery \
+  --preset deep_engineering_team \
   --max-rounds 3 \
   --demo
 
@@ -94,6 +132,18 @@ uv run atg mission run <mission_id> --demo
 
 # 5. View the executive report, round verdicts, and specialist feedback
 uv run atg mission report <mission_id> --demo
+
+# Optional: dynamically spawn a Deep Agent L1 Team Lead with L2 SubAgentProfiles
+uv run atg agent spawn \
+  --mission <mission_id> \
+  --parent <root_agent_id> \
+  --name "platform_lead" \
+  --role "Platform Architecture Lead" \
+  --prompt "Coordinate L2 specialists to audit platform reliability." \
+  --execution-mode deep_agent \
+  --members-json '[{"name":"perf_analyst","description":"Profiles hot paths","system_prompt":"Audit latency risks."}]' \
+  --code-interpreter \
+  --demo
 ```
 
 Additional lifecycle commands include `atg mission list`, `atg agent spawn`, `atg agent update`, `atg agent assign`, and `atg agent terminate` (with `--cascade/--no-cascade`). Configure runtime mode, data directory, and tiered models via `ATG_*` environment variables (see `.env.example`).
@@ -167,7 +217,8 @@ Connect **LangSmith Studio** or [`langchain-ai/agent-chat-ui`](https://github.co
 | --- | --- | --- |
 | **v0.1.0** | LangGraph `StateGraph` + `Send()` + `interrupt()` HITL, 5 Layer-2 Worker Adapters, Zero-Key `FastMCP` (8 `atg_portfolio_*` tools), Web UI, Solo-Founder reference preset | Implemented |
 | **v0.2.0** | Generic `MissionSpec` & `AgentSpec`, `PolicyEngine` (path sandboxing + monotonic permission attenuation), `AgentManagerService` (runtime spawn/update/cascade-terminate), `orchestrator_graph.py` bounded autonomous feedback loop, `LocalWorkspaceScanner`, declarative `software_delivery` & `research_team` + migrated `solo_founder` presets, `atg mission` / `atg agent` CLI, 9 `atg_*` MCP tools, and v0.2 REST API + HITL approval resume ([Blueprint](./docs/ARCHITECTURE_V0.2.md)) | Implemented |
-| **v0.3.0** | Web UI `MissionPromptBar` + live `AgentTreePanel` org chart, GIF demo & launch polish | Planned |
+| **v0.3.0-dev (`dev`)** | 3-Tier Deep Agents Team Lead runner (`ExecutionMode.DEEP_AGENT`, `SubAgentProfile`, optional `uv sync --extra deepagents` / `deepagents[quickjs]` QuickJS `CodeInterpreterMiddleware` + `FilesystemPermission`), flagship `deep_engineering_team` preset, CLI/MCP Deep Agent spawn exposure | Implemented on `dev` |
+| **v0.3.0 (next)** | Web UI `MissionPromptBar` + live `AgentTreePanel` org chart, GIF demo & launch polish | Planned |
 
 ---
 

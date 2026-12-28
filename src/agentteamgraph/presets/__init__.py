@@ -12,7 +12,12 @@ from pydantic import BaseModel, Field
 from agentteamgraph.core.schemas import AdapterType, RiskLevel
 
 PRESETS_DIR: Path = Path(__file__).resolve().parent
-BUILTIN_PRESET_IDS: tuple[str, ...] = ("solo_founder", "software_delivery", "research_team")
+BUILTIN_PRESET_IDS: tuple[str, ...] = (
+    "solo_founder",
+    "software_delivery",
+    "research_team",
+    "deep_engineering_team",
+)
 _VALID_PRESET_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
 
@@ -26,8 +31,18 @@ class PresetBudgetConfig(BaseModel):
     default_task_timeout_seconds: int = Field(default=180, ge=10, le=1800)
 
 
+class PresetSubAgentTemplate(BaseModel):
+    """Declarative L2 subagent member profile for a Deep Agent team lead."""
+
+    name: str
+    description: str
+    system_prompt: str
+    mode: Literal["isolated", "fork"] = "isolated"
+    model_tier: Literal["fast", "reasoning", "worker"] | None = None
+
+
 class PresetAgentTemplate(BaseModel):
-    """Declarative sub-agent template aligned with v0.2 AgentSpec."""
+    """Declarative sub-agent template aligned with v0.2/v0.3 AgentSpec."""
 
     name: str
     role: str
@@ -42,12 +57,14 @@ class PresetAgentTemplate(BaseModel):
     allowed_local_tools: list[str] = Field(default_factory=list)
     allowed_mcp_servers: list[str] = Field(default_factory=list)
     risk_ceiling: RiskLevel = RiskLevel.READ_ONLY
-    execution_mode: Literal["langgraph_prompt", "pack_subgraph", "worker_adapter"] = (
+    execution_mode: Literal["langgraph_prompt", "pack_subgraph", "worker_adapter", "deep_agent"] = (
         "langgraph_prompt"
     )
     pack_id: str | None = None
     model_tier: Literal["fast", "reasoning", "worker"] = "worker"
     context_mode: Literal["isolated", "fork"] = "isolated"
+    use_code_interpreter: bool = True
+    subagent_profiles: list[PresetSubAgentTemplate] = Field(default_factory=list)
     timeout_seconds: int = Field(default=180, ge=10, le=1800)
     max_retries: int = Field(default=1, ge=0, le=3)
 
@@ -124,6 +141,7 @@ __all__ = [
     "PresetAgentTemplate",
     "PresetBudgetConfig",
     "PresetDefinition",
+    "PresetSubAgentTemplate",
     "get_preset_path",
     "list_presets",
     "load_all_presets",

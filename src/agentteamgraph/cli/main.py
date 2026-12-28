@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,7 @@ from agentteamgraph.core.schemas import (
     AgentStatus,
     ApprovalAction,
     ApprovalDecision,
+    ExecutionMode,
     GitHubConfig,
     MissionSpec,
     PortfolioConfig,
@@ -30,6 +32,7 @@ from agentteamgraph.core.schemas import (
     RevenueEntry,
     RevenueGoal,
     RiskLevel,
+    SubAgentProfile,
     TrackConfig,
 )
 from agentteamgraph.graph.runtime import AgentTeamRuntime
@@ -526,7 +529,10 @@ def mission_init(
     preset: str = typer.Option(
         "",
         "--preset",
-        help="Optional preset ID (e.g. software_delivery, research_team, solo_founder).",
+        help=(
+            "Optional preset ID (e.g. software_delivery, research_team, "
+            "solo_founder, deep_engineering_team)."
+        ),
     ),
     max_rounds: int = typer.Option(
         3, "--max-rounds", min=1, max=20, help="Maximum autonomous feedback rounds."
@@ -747,6 +753,21 @@ def agent_spawn(
     risk: str = typer.Option(
         "read_only", "--risk", help="Risk ceiling: read_only | write_low | write_high."
     ),
+    execution_mode: str = typer.Option(
+        "langgraph_prompt",
+        "--execution-mode",
+        help="Execution mode: langgraph_prompt | pack_subgraph | worker_adapter | deep_agent.",
+    ),
+    members_json: str = typer.Option(
+        "[]",
+        "--members-json",
+        help="Optional JSON list of L2 SubAgentProfile dicts for deep_agent team leads.",
+    ),
+    code_interpreter: bool = typer.Option(
+        True,
+        "--code-interpreter/--no-code-interpreter",
+        help="Enable QuickJS CodeInterpreterMiddleware for deep_agent team leads.",
+    ),
     demo: bool = typer.Option(False, "--demo", help="Use demo SQLite store."),
 ) -> None:
     """Spawn a new scoped sub-agent under a parent agent."""
@@ -754,6 +775,23 @@ def agent_spawn(
         risk_enum = RiskLevel(risk.strip())
     except ValueError as exc:
         console.print(f"[red]Invalid risk level `{risk}`:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    try:
+        mode_enum = ExecutionMode(execution_mode.strip())
+    except ValueError as exc:
+        console.print(f"[red]Invalid execution mode `{execution_mode}`:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    try:
+        raw_members = json.loads(members_json.strip() or "[]")
+        if not isinstance(raw_members, list):
+            raise ValueError(
+                f"Expected --members-json to be a JSON list, got {type(raw_members).__name__}."
+            )
+        profiles = [SubAgentProfile.model_validate(item) for item in raw_members]
+    except (json.JSONDecodeError, ValueError) as exc:
+        console.print(f"[red]Invalid --members-json:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
     rt = AgentTeamRuntime(demo=demo)
@@ -769,6 +807,9 @@ def agent_spawn(
             workspace_ids=workspace_id or None,
             allowed_paths=path or None,
             risk_ceiling=risk_enum,
+            execution_mode=mode_enum,
+            subagent_profiles=profiles or None,
+            use_code_interpreter=code_interpreter,
         )
 
     try:
@@ -784,7 +825,8 @@ def agent_spawn(
             f"Mission ID: {spec.mission_id}\n"
             f"Parent ID: {spec.parent_id}\n"
             f"Name: {spec.name} ({spec.role})\n"
-            f"Depth: {spec.depth} | Risk: {spec.risk_ceiling.value}\n"
+            f"Depth: {spec.depth} | Risk: {spec.risk_ceiling.value} | Mode: {spec.execution_mode.value}\n"
+            f"L2 Members: {len(spec.subagent_profiles)} | Code Interpreter: {spec.use_code_interpreter}\n"
             f"Status: {spec.status.value} | Requires HITL: {requires_hitl}",
             title="Sub-Agent Spawned",
         )

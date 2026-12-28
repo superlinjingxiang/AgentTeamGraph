@@ -136,6 +136,7 @@ class ExecutionMode(StrEnum):
     LANGGRAPH_PROMPT = "langgraph_prompt"  # Dynamic prompt-driven sub-agent
     PACK_SUBGRAPH = "pack_subgraph"        # Built-in / preset compiled subgraph
     WORKER_ADAPTER = "worker_adapter"      # Direct Layer-2 adapter invocation
+    DEEP_AGENT = "deep_agent"              # v0.3-dev: L1 Deep Agents Team Lead with L2 subagents
 
 
 class WorkspaceAccessMode(StrEnum):
@@ -476,3 +477,43 @@ src/agentteamgraph/
 - **Bounded Autonomy over Unconstrained Loops**: Every autonomous mission requires explicit `max_rounds`, `max_spawned_agents`, `max_tree_depth`, and per-task `timeout_seconds` limits. Unbounded self-spawning is an explicit non-goal.
 - **Control Plane over Reinventing Coding CLIs**: AgentTeamGraph does not try to replace Claude Code, Codex, or IDE coding agents; it orchestrates, scopes, audits, and gates them cleanly through Layer-2 `WorkerAdapters` and `FastMCP`.
 - **Local-First & Private-Safe**: Project paths, credentials, SQLite databases, and generated executive briefs remain strictly inside gitignored `.local/`.
+
+---
+
+## 11. `v0.3.0-dev` Extension: 3-Tier Deep Agents Team Lead Execution (`dev` Branch)
+
+Building directly on the v0.2 control plane without breaking any v0.1/v0.2 APIs, `v0.3.0-dev` introduces `ExecutionMode.DEEP_AGENT` so L1 specialists can run as **Deep Agents Team Leads** (`deepagents[quickjs]`, installed optionally via `uv sync --extra deepagents`) that dynamically delegate to **L2 subagent team members**.
+
+### 11.1 3-Tier Execution Topology
+
+```mermaid
+flowchart TD
+    L0["L0: AgentTeamGraph Executive Control Plane (LangGraph StateGraph + PolicyEngine + HITL + AppStore)"]
+    L0 -->|"Send() Fan-Out"| L1A["L1: architecture_security_lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+    L0 -->|"Send() Fan-Out"| L1B["L1: qa_release_lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+
+    L1A -->|"task() Fan-Out"| L2A1["L2: code_reviewer (SubAgentProfile)"]
+    L1A -->|"task() Fan-Out"| L2A2["L2: security_auditor (SubAgentProfile)"]
+    L1B -->|"task() Fan-Out"| L2B1["L2: test_gap_analyst (SubAgentProfile)"]
+    L1B -->|"task() Fan-Out"| L2B2["L2: release_checker (SubAgentProfile)"]
+
+    L1A -->|"AgentFeedback"| L0Eval["L0: feedback_evaluator & Fail-Closed HITL Gate"]
+    L1B -->|"AgentFeedback"| L0Eval
+    L0Eval -->|"Approved WorkOrders"| Adapters["Layer-2 Worker Adapters (ExecPlan / GitHubIssue / CliAgent / LocalTool / MCP)"]
+```
+
+### 11.2 Schema, Policy & Runner Contract
+- **Additive Schemas (`core/schemas.py`)**:
+  - `ExecutionMode.DEEP_AGENT = "deep_agent"`
+  - `SubAgentProfile(BaseModel)` with `name`, `description`, `system_prompt`, `mode: Literal["isolated", "fork"] = "isolated"`, and optional `model_tier: Literal["fast", "reasoning", "worker"] | None = None`.
+  - `AgentSpec` gains `subagent_profiles: list[SubAgentProfile]` (default `[]`) and `use_code_interpreter: bool = True`.
+- **Policy Bridging (`PolicyEngine` → Deep Agents)**:
+  - `AgentSpec.risk_ceiling`, `allowed_paths`, and `WorkspaceMount.denied_globs` (`.env*`, `.local/**`, `.git/**`, `*.pem`, `*.key`) are translated into Deep Agents `FilesystemPermission` rules so neither L1 leads nor L2 subagents can escape mounted workspaces or read secrets.
+  - When `use_code_interpreter=True` and `deepagents[quickjs]` is installed, L1 leads use QuickJS `CodeInterpreterMiddleware` for parallel `task()` fan-out across L2 `SubAgentProfile` members; in `--demo` mode or when `deepagents` is not installed, execution degrades deterministically without breaking offline workflows.
+- **Flagship Preset (`presets/deep_engineering_team/preset.yaml`)**:
+  - Registers `deep_engineering_team` in `BUILTIN_PRESET_IDS` with two read-only L1 Deep Agent Team Leads:
+    - `architecture_security_lead` → L2 `code_reviewer`, `security_auditor`
+    - `qa_release_lead` → L2 `test_gap_analyst`, `release_checker`
+- **CLI & MCP Surface**:
+  - `atg agent spawn` adds `--execution-mode`, `--members-json`, and `--code-interpreter/--no-code-interpreter`.
+  - `atg_spawn_agent` MCP tool adds backward-compatible optional params `execution_mode="langgraph_prompt"`, `subagent_profiles_json="[]"`, and `use_code_interpreter=True`.

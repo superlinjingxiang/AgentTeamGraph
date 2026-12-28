@@ -6,9 +6,10 @@
 
 **AgentTeamGraph** 是一个开源的 **LangGraph 多智能体顶层决策控制面（Executive Control Plane）**。你只需提供极简输入——**规定角色、目标与本地工程路径的 Prompt**——即可让顶层决策团队跨工程动态派生并管理受限子 Agent，在有界自主反馈闭环中迭代验收，通过可插拔的 Layer-2 执行适配器落地干活，并将所有可写子 Agent 派生与外部副作用严格收口在可持久化的 HITL 人工审批闸门之后。
 
-> **项目当前状态（`v0.2.0` 已发布 → `v0.3.0` 规划中）**
-> - **已实现（`v0.2.0` — `main` 分支已上线）**：通用 `MissionSpec` 与 `AgentSpec`、`PolicyEngine`（本地目录路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时动态派生 / 更新 / 级联终止）、`orchestrator_graph.py` 有界自主反馈闭环（`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`）、`LocalWorkspaceScanner`、声明式 `software_delivery` 与 `research_team` 预设及迁移后的 `solo_founder` 预设、`atg mission` / `atg agent` 命令行、9 个 `atg_*` MCP 工具（与 8 个 `atg_portfolio_*` 独立开发者预设工具共 17 个），以及 v0.2 REST API 与 HITL 审批恢复。完整设计见：[v0.2 架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md) | [v0.2 Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md)。
-> - **规划中（`v0.3.0`）**：Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨。
+> **项目当前状态（`v0.2.0` 已发布至 `main` → `v0.3.0-dev` 已在 `dev` 分支落地）**
+> - **已实现（`v0.2.0` — `main` 分支已上线）**：通用 `MissionSpec` 与 `AgentSpec`、`PolicyEngine`（本地目录路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时动态派生 / 更新 / 级联终止）、`orchestrator_graph.py` 有界自主反馈闭环（`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`）、`LocalWorkspaceScanner`、声明式 `software_delivery` 与 `research_team` 预设及迁移后的 `solo_founder` 预设、`atg mission` / `atg agent` 命令行、9 个 `atg_*` MCP 工具（与 8 个 `atg_portfolio_*` 独立开发者预设工具共 17 个），以及 v0.2 REST API 与 HITL 审批恢复。完整设计见：[架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md) | [Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md)。
+> - **已实现（`v0.3.0-dev` — `dev` 分支已落地）**：三层 **Deep Agents 团队主管**运行时（`ExecutionMode.DEEP_AGENT`、可选依赖 `uv sync --extra deepagents` / `deepagents[quickjs]`、`SubAgentProfile`、QuickJS `CodeInterpreterMiddleware` 的 `task()` 并行扇出 + 由 `PolicyEngine` 映射的 `FilesystemPermission`）、旗舰三层预设 `deep_engineering_team`，以及 CLI / MCP 派生透出（`atg agent spawn --execution-mode deep_agent --members-json ...`、`atg_spawn_agent`）。
+> - **规划中（`v0.3.0` 后续）**：Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨。
 
 ---
 
@@ -56,7 +57,41 @@ flowchart LR
     Report --> END(["END"])
 ```
 
-`v0.1.0` 的独立开发者多仓库工作流（`solo_founder_ceo` 图、Track Packs、`atg demo` / `atg init` / `atg plan` 命令与 `atg_portfolio_*` MCP 工具）已完整保留兼容；其预设已迁移至 `src/agentteamgraph/presets/solo_founder/`，与全新的声明式预设 `software_delivery` 和 `research_team` 并列提供。
+`v0.1.0` 的独立开发者多仓库工作流（`solo_founder_ceo` 图、Track Packs、`atg demo` / `atg init` / `atg plan` 命令与 `atg_portfolio_*` MCP 工具）已完整保留兼容；其预设已迁移至 `src/agentteamgraph/presets/solo_founder/`，与声明式预设 `software_delivery`、`research_team` 以及 `v0.3.0-dev` 的三层预设 `deep_engineering_team` 并列提供。
+
+### 三层 Deep Agents 团队主管架构（`v0.3.0-dev` — `dev` 分支）
+
+当 L1 专职主管采用 `execution_mode="deep_agent"`（例如旗舰预设 `deep_engineering_team`）时，AgentTeamGraph 在 L0 `PolicyEngine` 硬边界约束下组合出 **L0 顶层控制面 → L1 Deep Agents 团队主管 → L2 动态子 Agent 成员** 三层协作架构：
+
+```mermaid
+flowchart TD
+    L0["L0：AgentTeamGraph 顶层决策控制面 (LangGraph StateGraph + PolicyEngine + HITL + AppStore)"]
+    L0 -->|"Send() 扇出 + 衰减后的 FilesystemPermission"| L1A["L1：架构与安全主管 architecture_security_lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+    L0 -->|"Send() 扇出 + 衰减后的 FilesystemPermission"| L1B["L1：测试与发布主管 qa_release_lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+
+    L1A -->|"并行 task() 扇出"| L2A1["L2：code_reviewer (SubAgentProfile)"]
+    L1A -->|"并行 task() 扇出"| L2A2["L2：security_auditor (SubAgentProfile)"]
+
+    L1B -->|"并行 task() 扇出"| L2B1["L2：test_gap_analyst (SubAgentProfile)"]
+    L1B -->|"并行 task() 扇出"| L2B2["L2：release_checker (SubAgentProfile)"]
+
+    L1A -->|"结构化 AgentFeedback + 候选工单"| Eval["L0：feedback_evaluator 与默认拒绝 HITL 审批闸门"]
+    L1B -->|"结构化 AgentFeedback + 候选工单"| Eval
+    Eval -->|"人工批准后的工单"| L2Adapters["Layer-2 异构执行适配器 (ExecPlan / GitHubIssue / CliAgent / LocalTool / MCP)"]
+```
+
+---
+
+## AgentTeamGraph 与 LangGraph、Deep Agents 的关系
+
+AgentTeamGraph **并非** LangGraph 或 Deep Agents 的替代品，而是架设在两者之上的**多工程顶层控制面与治理层**，三者各司其职、无缝组合：
+
+| 维度 | **LangGraph** | **Deep Agents (`deepagents`)** | **AgentTeamGraph** |
+| --- | --- | --- | --- |
+| **定位与层级** | 有状态图运行时与持久化执行引擎 | 深度单团队执行框架（中间件 + 子 Agent 扇出） | 跨多工程的**顶层决策控制面**与安全治理面 |
+| **核心原语** | `StateGraph`、`Send()`、`Command`、`interrupt()`、`AsyncSqliteSaver` | 规划/文件系统工具、QuickJS `CodeInterpreterMiddleware` `task()` 扇出、`FilesystemPermission` | `MissionSpec`、`AgentSpec`、持久化组织树（`AppStore`）、`PolicyEngine`、默认拒绝 HITL、Layer-2 执行适配器 |
+| **核心职责** | 状态流转、并行调度、断点检查点与人工中断恢复 | 团队内部的深度多步探索、代码/文档检索与 L1→L2 子 Agent 委派 | 跨仓库顶层编排、权限单调衰减（`child <= parent`）、运行时动态派生/更新/级联终止与零 Key MCP |
+| **协作方式** | 驱动 AgentTeamGraph L0 `orchestrator_graph.py` 主闭环与 HITL 持久化 | 驱动 L1 团队主管（`ExecutionMode.DEEP_AGENT`）及其 L2 `SubAgentProfile` 成员 | 在统一审计链下编排 L1 Deep Agent 主管、Prompt 子 Agent、预设子图与外部 CLI/GitHub/MCP 适配器 |
 
 ---
 
@@ -68,21 +103,24 @@ flowchart LR
 git clone https://github.com/superlinjingxiang/AgentTeamGraph.git
 cd AgentTeamGraph
 uv sync --extra dev
+
+# 可选（`dev` 分支 v0.3.0-dev）：安装 Deep Agents 与 QuickJS CodeInterpreterMiddleware
+uv sync --extra deepagents
 ```
 
-### 模式 A：`v0.2.0` 提示词驱动任务 CLI（支持零 Key 离线 `--demo` 或实时大模型）
+### 模式 A：`v0.2.0` / `v0.3.0-dev` 提示词驱动任务 CLI（支持零 Key 离线 `--demo` 或实时大模型）
 
-基于内置声明式预设（`software_delivery`、`research_team`、`solo_founder`），针对任意本地目录快速启动分层多智能体任务：
+基于内置声明式预设（`software_delivery`、`research_team`、`solo_founder`，以及 `dev` 分支新增的三层预设 `deep_engineering_team`），针对任意本地目录快速启动分层多智能体任务：
 
 ```bash
-# 1. 查看内置 v0.2 领域预设
+# 1. 查看内置领域预设（`dev` 分支含三层预设 deep_engineering_team）
 uv run atg mission presets
 
-# 2. 编译提示词并初始化任务、顶层主管与预设子 Agent（去掉 --demo 即可使用实时 LLM）
+# 2. 编译提示词并初始化任务、L0 顶层主管与 L1 Deep Agent 团队主管（去掉 --demo 即可使用实时 LLM）
 uv run atg mission init \
-  --prompt "Act as Tech Lead and audit this repo for architecture and test gaps" \
+  --prompt "Act as VP of Engineering and run a 3-tier architecture, security, QA, and release audit" \
   --workspace . \
-  --preset software_delivery \
+  --preset deep_engineering_team \
   --max-rounds 3 \
   --demo
 
@@ -94,6 +132,18 @@ uv run atg mission run <mission_id> --demo
 
 # 5. 查看顶层执行报告、每轮验收结论与子 Agent 反馈
 uv run atg mission report <mission_id> --demo
+
+# 可选：在运行时动态派生带 L2 SubAgentProfile 成员的 Deep Agent L1 团队主管
+uv run atg agent spawn \
+  --mission <mission_id> \
+  --parent <root_agent_id> \
+  --name "platform_lead" \
+  --role "Platform Architecture Lead" \
+  --prompt "Coordinate L2 specialists to audit platform reliability." \
+  --execution-mode deep_agent \
+  --members-json '[{"name":"perf_analyst","description":"Profiles hot paths","system_prompt":"Audit latency risks."}]' \
+  --code-interpreter \
+  --demo
 ```
 
 更多运行时管理命令：`atg mission list`、`atg agent spawn`、`atg agent update`、`atg agent assign` 与 `atg agent terminate`（支持 `--cascade/--no-cascade` 级联终止）。可通过 `ATG_*` 环境变量配置运行模式、数据目录和分级模型（见 `.env.example`）。
@@ -167,7 +217,8 @@ uv run langgraph dev
 | --- | --- | --- |
 | **v0.1.0** | LangGraph `StateGraph` + `Send()` + `interrupt()` HITL、5 类 Layer-2 适配器、零 Key `FastMCP`（8 个 `atg_portfolio_*` 工具）、Web UI、Solo Founder 参考预设 | 已实现 |
 | **v0.2.0** | 通用 `MissionSpec` & `AgentSpec`、`PolicyEngine`（路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时派生/更新/级联终止）、`orchestrator_graph.py` 有界自主反馈闭环、`LocalWorkspaceScanner`、声明式 `software_delivery` & `research_team` 及迁移后的 `solo_founder` 预设、`atg mission` / `atg agent` CLI、9 个 `atg_*` MCP 工具，以及 v0.2 REST API + HITL 审批恢复（[架构蓝图](./docs/ARCHITECTURE_V0.2.zh-CN.md)） | 已实现 |
-| **v0.3.0** | Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨 | 规划中 |
+| **v0.3.0-dev（`dev`）** | 三层 Deep Agents 团队主管运行时（`ExecutionMode.DEEP_AGENT`、`SubAgentProfile`、可选依赖 `uv sync --extra deepagents` / `deepagents[quickjs]` QuickJS `CodeInterpreterMiddleware` + `FilesystemPermission`）、旗舰预设 `deep_engineering_team`、CLI/MCP 派生透出 | `dev` 分支已实现 |
+| **v0.3.0（后续）** | Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨 | 规划中 |
 
 ---
 

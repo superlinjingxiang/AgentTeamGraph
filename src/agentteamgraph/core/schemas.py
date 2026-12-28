@@ -303,6 +303,7 @@ class ExecutionMode(StrEnum):
     LANGGRAPH_PROMPT = "langgraph_prompt"
     PACK_SUBGRAPH = "pack_subgraph"
     WORKER_ADAPTER = "worker_adapter"
+    DEEP_AGENT = "deep_agent"
 
 
 class WorkspaceAccessMode(StrEnum):
@@ -329,6 +330,16 @@ class ExecutionBudget(BaseModel):
     max_tree_depth: int = Field(default=2, ge=1, le=4)
     max_concurrent_agents: int = Field(default=4, ge=1, le=16)
     default_task_timeout_seconds: int = Field(default=180, ge=10, le=1800)
+
+
+class SubAgentProfile(BaseModel):
+    """Profile for an L2 dynamic sub-agent team member orchestrated by an L1 Deep Agent Team Lead."""
+
+    name: str
+    description: str
+    system_prompt: str
+    mode: Literal["isolated", "fork"] = "isolated"
+    model_tier: Literal["fast", "reasoning", "worker"] | None = None
 
 
 class AgentSpec(BaseModel):
@@ -359,6 +370,8 @@ class AgentSpec(BaseModel):
     pack_id: str | None = None
     model_tier: Literal["fast", "reasoning", "worker"] = "worker"
     context_mode: Literal["isolated", "fork"] = "isolated"
+    subagent_profiles: list[SubAgentProfile] = Field(default_factory=list)
+    use_code_interpreter: bool = True
     timeout_seconds: int = Field(default=180, ge=10, le=1800)
     max_retries: int = Field(default=1, ge=0, le=3)
 

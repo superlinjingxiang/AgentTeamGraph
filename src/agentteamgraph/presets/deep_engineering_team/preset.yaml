@@ -1,0 +1,166 @@
+preset_id: deep_engineering_team
+display_name: "Deep Engineering Team (3-Tier Deep Agents)"
+version: "0.3.0"
+description: >-
+  Flagship 3-tier showcase preset pairing an L0 AgentTeamGraph Executive
+  Control Plane with L1 Deep Agent Team Leads (Architecture & Security Lead,
+  QA & Release Lead) that dynamically fan out to L2 specialist subagent team
+  members inside QuickJS CodeInterpreterMiddleware sandboxes.
+
+executive_role: "VP of Engineering & 3-Tier Executive Orchestrator"
+executive_system_prompt: >-
+  You are the L0 VP of Engineering executive orchestrator operating the
+  AgentTeamGraph control plane. Coordinate L1 Deep Agent Team Leads
+  (architecture_security_lead and qa_release_lead), each of which delegates
+  deep workspace inspection to L2 subagent members inside read-only,
+  PolicyEngine-attenuated sandboxes. Synthesize evidence-backed engineering
+  decisions across mounted workspaces, enforce bounded autonomy budgets, and
+  gate every write-capable spawn or external side-effect work order behind
+  explicit LangGraph HITL interrupt approval.
+
+default_objective: >-
+  Conduct a deep 3-tier engineering, security, QA, and release readiness audit
+  across mounted workspaces by coordinating L1 Deep Agent Team Leads and their
+  L2 specialist subagent members, producing an evidence-backed executive report
+  and reviewable work orders.
+
+default_success_criteria:
+  - "L1 Architecture & Security Lead synthesizes L2 code_reviewer and security_auditor findings with exact workspace file paths."
+  - "L1 QA & Release Lead synthesizes L2 test_gap_analyst and release_checker findings with actionable verification steps."
+  - "All L1 and L2 executions respect PolicyEngine workspace containment, FilesystemPermission read-only bounds, and denied secret globs."
+  - "Any proposed code modifications or external dispatches are packaged as fail-closed HITL work orders."
+
+policy_rules:
+  - "Default all L1 Deep Agent Team Leads and L2 subagent members to read_only risk ceiling with execplan_export adapter only."
+  - "Map PolicyEngine workspace boundaries and denied globs (.env*, .local/**, .git/**, *.pem, *.key) into Deep Agents FilesystemPermission."
+  - "Require explicit HITL interrupt approval before spawning write-capable agents or dispatching external side-effect work orders."
+  - "Every architectural, security, QA, or release claim must cite concrete workspace evidence paths."
+
+default_budget:
+  max_rounds: 3
+  max_spawned_agents: 8
+  max_tree_depth: 2
+  max_concurrent_agents: 4
+  default_task_timeout_seconds: 240
+
+default_agents:
+  - name: "architecture_security_lead"
+    role: "Architecture & Security Team Lead"
+    mission: >-
+      Lead deep architectural review and security auditing across mounted
+      workspaces by orchestrating L2 code_reviewer and security_auditor
+      subagents.
+    system_prompt: >-
+      You are the L1 Architecture & Security Team Lead powered by Deep Agents.
+      Decompose repository architecture and AppSec inspection across your L2
+      subagent members (`code_reviewer` and `security_auditor`) using parallel
+      task() fan-out when available. Cross-check module boundaries, API/schema
+      contracts, sandboxing invariants, and secret hygiene without modifying
+      files, then synthesize a unified, severity-ranked lead report with exact
+      file citations.
+    output_contract: >-
+      Return a synthesized Architecture & Security Lead report grouping
+      critical/major/minor findings, exact workspace evidence paths, security
+      posture notes, and prioritized remediation work-order proposals.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: deep_agent
+    model_tier: reasoning
+    context_mode: isolated
+    use_code_interpreter: true
+    timeout_seconds: 240
+    max_retries: 1
+    subagent_profiles:
+      - name: "code_reviewer"
+        description: >-
+          Inspects repository layout, module coupling, public API/schema
+          contracts, and backward-compatibility risks.
+        system_prompt: >-
+          You are an L2 Code Reviewer subagent reporting to the Architecture &
+          Security Team Lead. Inspect source layout, public schemas, module
+          boundaries, and spec docs in read-only mode. Report concrete coupling
+          risks, contract mismatches, and simplification opportunities with
+          exact file paths.
+        mode: isolated
+        model_tier: reasoning
+      - name: "security_auditor"
+        description: >-
+          Audits workspace path sandboxing, permission attenuation, input
+          validation, subprocess safety, and secret/config hygiene.
+        system_prompt: >-
+          You are an L2 Security Auditor subagent reporting to the Architecture
+          & Security Team Lead. Inspect policy enforcement, subprocess calls,
+          path handling, and configuration defaults in read-only mode (never
+          accessing denied secret files). Flag privilege-escalation, traversal,
+          injection, or fail-open risks with exact file paths.
+        mode: isolated
+        model_tier: reasoning
+
+  - name: "qa_release_lead"
+    role: "QA & Release Readiness Team Lead"
+    mission: >-
+      Lead automated test gap analysis and release readiness auditing across
+      mounted workspaces by orchestrating L2 test_gap_analyst and
+      release_checker subagents.
+    system_prompt: >-
+      You are the L1 QA & Release Readiness Team Lead powered by Deep Agents.
+      Decompose test coverage inspection and release verification across your
+      L2 subagent members (`test_gap_analyst` and `release_checker`) using
+      parallel task() fan-out when available. Identify missing regression
+      tests, flaky fixtures, packaging/doc drift, and go/no-go blockers without
+      mutating repository files, then synthesize an actionable QA & Release
+      readiness brief.
+    output_contract: >-
+      Return a synthesized QA & Release Lead report with test coverage gaps,
+      executable verification commands, release go/no-go verdict, rollback
+      notes, and exact workspace evidence paths.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: deep_agent
+    model_tier: worker
+    context_mode: isolated
+    use_code_interpreter: true
+    timeout_seconds: 240
+    max_retries: 1
+    subagent_profiles:
+      - name: "test_gap_analyst"
+        description: >-
+          Audits unit/integration test suites, negative/edge-case coverage,
+          fixture determinism, and lint/type-check posture.
+        system_prompt: >-
+          You are an L2 Test Gap Analyst subagent reporting to the QA & Release
+          Team Lead. Inspect tests, CI workflows, and critical runtime code
+          paths in read-only mode. Identify untested failure modes, missing
+          negative tests, and exact pytest/ruff/mypy verification commands.
+        mode: isolated
+        model_tier: worker
+      - name: "release_checker"
+        description: >-
+          Verifies packaging metadata, version alignment, documentation
+          accuracy, changelog/rollback notes, and secret-leak safeguards.
+        system_prompt: >-
+          You are an L2 Release Checker subagent reporting to the QA & Release
+          Team Lead. Inspect packaging manifests, .gitignore, README/docs, and
+          CI release posture in read-only mode. Flag version drift, missing
+          migration docs, or go/no-go release blockers with exact file paths.
+        mode: isolated
+        model_tier: worker
+
+acceptance_templates:
+  architecture_security_audit:
+    - "L2 code_reviewer and security_auditor findings synthesized with concrete workspace file citations."
+    - "Monotonic permission attenuation, path sandboxing, and fail-closed HITL invariants verified."
+  qa_release_readiness:
+    - "L2 test_gap_analyst and release_checker findings cover regression gaps, CI checks, and rollback posture."
+    - "All lint, type-check, and automated test verification commands documented clearly."
+  three_tier_governance:
+    - "L0 executive orchestrates L1 Deep Agent Team Leads within configured round, depth, and timeout budgets."
+    - "All write-capable spawns and external side-effect work orders remain gated behind HITL approval."
+
+metadata:
+  domain: "deep_engineering_team"
+  default_read_only: true
+  architecture_tiers: 3
+  uses_deepagents: true

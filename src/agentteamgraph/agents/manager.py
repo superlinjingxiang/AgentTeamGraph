@@ -17,6 +17,7 @@ from agentteamgraph.core.schemas import (
     ExecutionMode,
     MissionSpec,
     RiskLevel,
+    SubAgentProfile,
     new_id,
     utc_now_iso,
 )
@@ -117,6 +118,8 @@ class AgentManagerService:
         mission: str = "",
         execution_mode: ExecutionMode = ExecutionMode.LANGGRAPH_PROMPT,
         pack_id: str | None = None,
+        subagent_profiles: list[SubAgentProfile] | None = None,
+        use_code_interpreter: bool = True,
         timeout_seconds: int = 180,
     ) -> tuple[AgentSpec, bool]:
         """Validate monotonic permission attenuation, persist child AgentSpec, and return (spec, requires_hitl)."""
@@ -163,6 +166,8 @@ class AgentManagerService:
             risk_ceiling=risk_ceiling,
             execution_mode=execution_mode,
             pack_id=pack_id,
+            subagent_profiles=list(subagent_profiles or ()),
+            use_code_interpreter=use_code_interpreter,
             timeout_seconds=timeout_seconds,
             status=AgentStatus.PROPOSED,
             created_by=parent.agent_id,

@@ -16,9 +16,11 @@ from agentteamgraph.core.schemas import (
     AdapterType,
     AgentStatus,
     ApprovalDecision,
+    ExecutionMode,
     ExecutivePlan,
     RevenueEntry,
     RiskLevel,
+    SubAgentProfile,
     TrackDiagnosis,
     WorkOrder,
     WorkOrderStatus,
@@ -385,6 +387,9 @@ def create_mcp_server(
         allowed_paths_json: str = "[]",
         allowed_adapters_json: str = '["execplan_export"]',
         risk_ceiling: str = "read_only",
+        execution_mode: str = "langgraph_prompt",
+        subagent_profiles_json: str = "[]",
+        use_code_interpreter: bool = True,
     ) -> str:
         """Spawn a scoped sub-agent under parent_id with monotonic PolicyEngine permission attenuation."""
         try:
@@ -397,6 +402,14 @@ def create_mcp_server(
                 else [AdapterType.EXECPLAN_EXPORT]
             )
             risk = RiskLevel(risk_ceiling.strip())
+            mode = ExecutionMode(execution_mode.strip())
+            raw_profiles = json.loads(subagent_profiles_json.strip() or "[]")
+            if not isinstance(raw_profiles, list):
+                raise ValueError(
+                    "Expected subagent_profiles_json to be a JSON list, "
+                    f"got {type(raw_profiles).__name__}."
+                )
+            subagent_profiles = [SubAgentProfile.model_validate(item) for item in raw_profiles]
         except (ValueError, json.JSONDecodeError) as exc:
             return _json_dumps({"error": f"Invalid spawn arguments: {exc}"})
 
@@ -413,6 +426,9 @@ def create_mcp_server(
                 allowed_paths=allowed_paths or None,
                 allowed_adapters=adapters,
                 risk_ceiling=risk,
+                execution_mode=mode,
+                subagent_profiles=subagent_profiles or None,
+                use_code_interpreter=use_code_interpreter,
             )
         except PolicyViolation as exc:
             return _json_dumps(

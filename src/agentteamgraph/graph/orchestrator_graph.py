@@ -15,6 +15,7 @@ from langgraph.types import Command, Send, interrupt
 from pydantic import BaseModel, Field
 
 from agentteamgraph.adapters.registry import AdapterRegistry
+from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
 from agentteamgraph.agents.preset_loader import build_preset_agents
 from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
 from agentteamgraph.core.config import RuntimeSettings
@@ -31,6 +32,7 @@ from agentteamgraph.core.schemas import (
     ApprovalDecision,
     DispatchResult,
     EvaluationVerdict,
+    ExecutionMode,
     ExecutivePlan,
     MissionSpec,
     PortfolioConfig,
@@ -289,6 +291,7 @@ def build_mission_graph(
     force_demo: bool = False,
     artifacts_dir: Path | None = None,
     runner: PromptSubAgentRunner | None = None,
+    deep_runner: DeepAgentTeamLeadRunner | None = None,
     policy: PolicyEngine | None = None,
 ) -> Any:
     """Compile the v0.2 autonomous mission control-plane LangGraph StateGraph."""
@@ -296,6 +299,11 @@ def build_mission_graph(
     router = ModelRouter(settings=cfg_settings, force_demo=force_demo)
     policy_engine = policy or PolicyEngine()
     subagent_runner = runner or PromptSubAgentRunner(router=router, policy=policy_engine)
+    team_lead_runner = deep_runner or DeepAgentTeamLeadRunner(
+        router=getattr(subagent_runner, "router", None) or router,
+        policy=policy_engine,
+        fallback_runner=subagent_runner,
+    )
     scanner = LocalWorkspaceScanner()
     adapter_registry = AdapterRegistry(settings=cfg_settings)
     out_artifacts_dir = artifacts_dir or cfg_settings.artifacts_dir()
@@ -621,13 +629,22 @@ def build_mission_graph(
         telemetry: list[RepoTelemetry] = payload.get("telemetry", [])
         demo_mode: bool = bool(payload.get("demo_mode", force_demo))
 
-        feedback = await subagent_runner.run_assignment(
-            mission=mission,
-            agent=agent,
-            assignment=assignment,
-            telemetry=telemetry,
-            demo_mode=demo_mode,
-        )
+        if agent.execution_mode == ExecutionMode.DEEP_AGENT:
+            feedback = await team_lead_runner.run_assignment(
+                mission=mission,
+                agent=agent,
+                assignment=assignment,
+                telemetry=telemetry,
+                demo_mode=demo_mode,
+            )
+        else:
+            feedback = await subagent_runner.run_assignment(
+                mission=mission,
+                agent=agent,
+                assignment=assignment,
+                telemetry=telemetry,
+                demo_mode=demo_mode,
+            )
 
         next_status = (
             AgentStatus.IDLE

@@ -136,6 +136,7 @@ class ExecutionMode(StrEnum):
     LANGGRAPH_PROMPT = "langgraph_prompt"  # 动态 Prompt 驱动子 Agent
     PACK_SUBGRAPH = "pack_subgraph"        # 内置/预设编译子图
     WORKER_ADAPTER = "worker_adapter"      # 直接调度 Layer-2 执行适配器
+    DEEP_AGENT = "deep_agent"              # v0.3-dev：L1 Deep Agents 团队主管（可驱动 L2 子成员）
 
 
 class WorkspaceAccessMode(StrEnum):
@@ -476,3 +477,43 @@ src/agentteamgraph/
 - **有界自主而非失控死循环**：每个任务必须显式配置 `max_rounds`、`max_spawned_agents`、`max_tree_depth` 与单任务超时；无限制自我繁殖是明确的非目标。
 - **做控制面，不重复造编码 CLI 轮子**：AgentTeamGraph 并非要替代 Claude Code、Codex 或 IDE Agent，而是通过 Layer-2 `WorkerAdapters` 与 `FastMCP` 统一编排、限权、审计并把关它们的执行。
 - **本地优先与隐私隔离**：工程路径、凭证、SQLite 数据库与生成的决策简报始终严格隔离在 gitignored 的 `.local/` 目录中。
+
+---
+
+## 11. `v0.3.0-dev` 扩展：三层 Deep Agents 团队主管架构（`dev` 分支）
+
+在不破坏任何 v0.1 / v0.2 接口的前提下，`v0.3.0-dev` 新增了 `ExecutionMode.DEEP_AGENT`，使 L1 专职主管可作为 **Deep Agents 团队主管**（通过 `uv sync --extra deepagents` 安装可选依赖 `deepagents[quickjs]`）运行，并在受限沙箱内动态调度 **L2 子 Agent 团队成员**。
+
+### 11.1 三层执行拓扑
+
+```mermaid
+flowchart TD
+    L0["L0：AgentTeamGraph 顶层决策控制面 (LangGraph StateGraph + PolicyEngine + HITL + AppStore)"]
+    L0 -->|"Send() 扇出"| L1A["L1：architecture_security_lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+    L0 -->|"Send() 扇出"| L1B["L1：qa_release_lead (ExecutionMode.DEEP_AGENT + QuickJS CodeInterpreterMiddleware)"]
+
+    L1A -->|"task() 并行扇出"| L2A1["L2：code_reviewer (SubAgentProfile)"]
+    L1A -->|"task() 并行扇出"| L2A2["L2：security_auditor (SubAgentProfile)"]
+    L1B -->|"task() 并行扇出"| L2B1["L2：test_gap_analyst (SubAgentProfile)"]
+    L1B -->|"task() 并行扇出"| L2B2["L2：release_checker (SubAgentProfile)"]
+
+    L1A -->|"AgentFeedback"| L0Eval["L0：feedback_evaluator 与默认拒绝 HITL 闸门"]
+    L1B -->|"AgentFeedback"| L0Eval
+    L0Eval -->|"批准后的工单"| Adapters["Layer-2 执行适配器 (ExecPlan / GitHubIssue / CliAgent / LocalTool / MCP)"]
+```
+
+### 11.2 Schema、策略映射与接入契约
+- **增量 Schema（`core/schemas.py`）**：
+  - `ExecutionMode.DEEP_AGENT = "deep_agent"`
+  - `SubAgentProfile(BaseModel)`：包含 `name`、`description`、`system_prompt`、`mode: Literal["isolated", "fork"] = "isolated"` 与可选 `model_tier: Literal["fast", "reasoning", "worker"] | None = None`。
+  - `AgentSpec` 增量扩展 `subagent_profiles: list[SubAgentProfile]`（默认 `[]`）与 `use_code_interpreter: bool = True`。
+- **安全边界桥接（`PolicyEngine` → Deep Agents）**：
+  - 将 `AgentSpec.risk_ceiling`、`allowed_paths` 与 `WorkspaceMount.denied_globs`（`.env*`、`.local/**`、`.git/**`、`*.pem`、`*.key`）映射为 Deep Agents `FilesystemPermission` 规则，确保 L1 主管与 L2 成员均无法越权读写或访问敏感文件。
+  - 当 `use_code_interpreter=True` 且安装了 `deepagents[quickjs]` 时，L1 主管可通过 QuickJS `CodeInterpreterMiddleware` 使用 `task()` 并行扇出 L2 `SubAgentProfile` 成员；在 `--demo` 模式或未安装该可选依赖时，自动优雅回退至确定性执行路径。
+- **旗舰三层预设（`presets/deep_engineering_team/preset.yaml`）**：
+  - 在 `BUILTIN_PRESET_IDS` 中注册 `deep_engineering_team`，内置两位只读 L1 Deep Agent 团队主管：
+    - `architecture_security_lead` → L2 `code_reviewer`、`security_auditor`
+    - `qa_release_lead` → L2 `test_gap_analyst`、`release_checker`
+- **CLI 与 MCP 透出**：
+  - `atg agent spawn` 增量新增 `--execution-mode`、`--members-json` 与 `--code-interpreter/--no-code-interpreter`。
+  - `atg_spawn_agent` MCP 工具增量新增向后兼容的可选参数 `execution_mode="langgraph_prompt"`、`subagent_profiles_json="[]"` 与 `use_code_interpreter=True`。
