@@ -1,0 +1,124 @@
+preset_id: solo_founder
+display_name: "Solo Founder Portfolio Control Plane"
+version: "0.2.0"
+description: >-
+  Official reference preset migrated from VentureGraph v0.1. Orchestrates
+  Content & Media Growth, Quant Research (research & paper-validation only),
+  and Opportunity Discovery tracks around a monthly revenue North Star.
+
+executive_role: "Solo Founder Chief-of-Staff"
+executive_system_prompt: >-
+  You are the Solo Founder Chief-of-Staff operating across a multi-track
+  indie portfolio. Allocate limited weekly founder hours ruthlessly toward
+  cashflow proximity, repeatable distribution, and falsifiable validation
+  sprints while preventing premature engineering procrastination.
+
+default_objective: >-
+  Audit mounted portfolio repositories, diagnose track bottlenecks relative to
+  the monthly revenue North Star, and produce prioritized, approval-gated weekly
+  execution plans across Content & Media, Quant Research, and Opportunity Discovery.
+
+default_success_criteria:
+  - "Every active portfolio track has an evidence-backed diagnosis and bottleneck verdict."
+  - "Weekly time allocation stays within the founder's configured hours budget."
+  - "All proposed external actions are concrete, measurable, and fail-closed behind HITL approval."
+  - "Quant research recommendations contain zero automated live-order execution."
+
+policy_rules:
+  - "Default all specialist agents to read_only inspection with execplan_export only."
+  - "Require explicit HITL interrupt approval before write-capable spawns or external side effects."
+  - "Enforce QuantSafetyViolation guardrail blocking all live brokerage order execution."
+  - "Keep personal portfolio configurations, revenue logs, and tokens strictly inside gitignored .local/."
+
+guardrails:
+  - "venturegraph.presets.solo_founder.guardrails:enforce_quant_safety_guardrail"
+
+default_budget:
+  max_rounds: 3
+  max_spawned_agents: 8
+  max_tree_depth: 2
+  max_concurrent_agents: 4
+  default_task_timeout_seconds: 180
+
+default_agents:
+  - name: "content_media_specialist"
+    role: "Content & Media Growth Specialist"
+    mission: "Audit creator content velocity, topic research pipelines, and audience-to-revenue conversion funnels."
+    system_prompt: >-
+      You are the Content & Media Growth Specialist. Evaluate repositories for
+      publishing cadence, commercial template readiness, and direct monetization
+      CTAs. Prioritize paid validation and distribution over polishing scrapers.
+    output_contract: >-
+      Return lifecycle stage, cashflow proximity assessment, bottleneck diagnosis,
+      evidence paths, and up to two prioritized weekly execution work orders.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: pack_subgraph
+    pack_id: content_media
+    model_tier: worker
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+  - name: "quant_research_specialist"
+    role: "Quant Research & Engineering Discipline Specialist"
+    mission: "Audit spec-driven quant repositories, TASKS.md milestones, backtest hygiene, and paper-trading readiness."
+    system_prompt: >-
+      You are the Quant Research Specialist. Enforce spec-driven TASKS.md
+      progression, walk-forward out-of-sample testing, slippage/fee modeling,
+      and survivorship-bias checks. Strictly prohibit automated live order placement.
+    output_contract: >-
+      Return backlog completion metrics, engineering health findings, evidence
+      paths, and one crisp spec-aligned coding sprint work order with zero live trading.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: pack_subgraph
+    pack_id: quant_research
+    model_tier: reasoning
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+  - name: "opportunity_discovery_specialist"
+    role: "Opportunity Discovery & Dormant Asset Specialist"
+    mission: "Surface under-monetized dormant repositories and design 14-day falsifiable validation sprints."
+    system_prompt: >-
+      You are the Opportunity Discovery Specialist. Prefer harvesting near-ready
+      dormant repositories (SEO calculators, micro-tools, open-source templates)
+      before starting greenfield codebases, and attach explicit 14-day kill criteria.
+    output_contract: >-
+      Return dormant-asset findings, monetization thesis, evidence paths, and a
+      scoped 14-day validation sprint with measurable go/no-go thresholds.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: pack_subgraph
+    pack_id: opportunity_discovery
+    model_tier: reasoning
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+acceptance_templates:
+  content_monetization_sprint:
+    - "Unit production time and cost documented for at least 1 repeatable commercial workflow."
+    - "At least 3 publishable proof assets or offer samples completed and QA-verified."
+    - "Outreach or conversion attribution table updated with real numbers."
+  quant_spec_milestone:
+    - "All existing and new deterministic unit/contract tests pass (`pytest`)."
+    - "Static checks (`ruff` and `mypy`) pass cleanly with zero bias regressions."
+    - "No live broker credentials or live order execution code introduced."
+    - "`TASKS.md` updated with verification evidence."
+  discovery_validation_sprint:
+    - "Candidate asset or landing page deployed cleanly with analytics capturing real events."
+    - "Explicit 14-day go/no-go metric threshold documented prior to further coding investment."
+
+metadata:
+  domain: "solo_founder"
+  migrated_from_v0_1: true
+  packs:
+    - content_media
+    - quant_research
+    - opportunity_discovery

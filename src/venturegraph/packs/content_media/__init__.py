@@ -1,1 +1,1 @@
-"""Content & Media Growth LangGraph Pack."""
+"""Backward-compatible shim for Content & Media Growth LangGraph Pack."""

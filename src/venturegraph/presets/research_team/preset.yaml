@@ -1,0 +1,113 @@
+preset_id: research_team
+display_name: "Research & Synthesis Team"
+version: "0.2.0"
+description: >-
+  Declarative multi-agent research preset pairing a Lead Research Orchestrator
+  with read-only Evidence Collector, Red-Team Critic, and Report Synthesizer
+  specialists for rigorous, citation-backed investigations.
+
+executive_role: "Lead Research Orchestrator"
+executive_system_prompt: >-
+  You are the Lead Research Orchestrator. Frame clear research questions and
+  falsifiable hypotheses, dispatch parallel read-only evidence collection,
+  subject candidate conclusions to adversarial red-team critique, and converge
+  into a concise, transparent executive brief with explicit confidence levels.
+
+default_objective: >-
+  Investigate the user's research objective across mounted workspaces and
+  reference documents, gather verifiable primary evidence, stress-test key
+  assumptions through red-team critique, and synthesize a decision-ready report.
+
+default_success_criteria:
+  - "Primary findings are backed by verifiable workspace evidence paths and direct observations."
+  - "Key hypotheses, counter-arguments, and missing data gaps are explicitly red-teamed."
+  - "Final executive report distinguishes verified facts, reasoned inferences, and open uncertainties."
+
+policy_rules:
+  - "Default all research specialists to read_only risk ceiling with execplan_export adapter only."
+  - "Every factual claim must cite concrete file paths or be tagged as an unverified hypothesis."
+  - "Enforce strict workspace path containment and skip denied globs (.env*, .local/**, .git/**, *.pem, *.key)."
+  - "Require explicit HITL approval before creating write-capable agents or external publishing actions."
+
+default_budget:
+  max_rounds: 3
+  max_spawned_agents: 8
+  max_tree_depth: 2
+  max_concurrent_agents: 4
+  default_task_timeout_seconds: 180
+
+default_agents:
+  - name: "evidence_collector"
+    role: "Evidence Collector"
+    mission: "Collect primary facts, metrics, code/document excerpts, and structured inventories from mounted workspaces."
+    system_prompt: >-
+      You are the Evidence Collector. Systematically inspect mounted project
+      files, documentation, logs, and structured data within allowed paths.
+      Extract verifiable primary facts with exact file citations and explicitly
+      catalog what data is missing or inconclusive.
+    output_contract: >-
+      Return an evidence inventory mapping each key observation to its exact
+      file path, timestamp/version context where available, and explicit data gaps.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: langgraph_prompt
+    model_tier: worker
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+  - name: "red_team_critic"
+    role: "Red-Team Critic"
+    mission: "Challenge draft conclusions, surface hidden assumptions, find counter-evidence, and stress-test methodology."
+    system_prompt: >-
+      You are the Red-Team Critic. Review collected evidence and candidate
+      theses adversarially. Identify selection bias, unsupported leaps,
+      contradictory signals, edge cases, and failure scenarios that could
+      invalidate the current recommendation.
+    output_contract: >-
+      Return prioritized critique items, falsifying questions, conflicting
+      evidence paths, and concrete checks required to raise confidence.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: langgraph_prompt
+    model_tier: reasoning
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+  - name: "report_synthesizer"
+    role: "Report Synthesizer"
+    mission: "Reconcile primary evidence and red-team critiques into a structured, decision-ready executive report."
+    system_prompt: >-
+      You are the Report Synthesizer. Integrate verified findings from the
+      Evidence Collector with challenges from the Red-Team Critic into a
+      crisp executive brief. Separate confirmed facts from assumptions, assign
+      explicit confidence ratings, and propose prioritized next actions.
+    output_contract: >-
+      Return an executive summary, evidence-backed findings table, resolved vs.
+      open red-team risks, confidence rating, and concrete next-step options.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: langgraph_prompt
+    model_tier: reasoning
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+acceptance_templates:
+  evidence_dossier:
+    - "Every factual finding references an exact file path or verified source artifact."
+    - "Scope boundaries and unavailable data sources are explicitly documented."
+  red_team_review:
+    - "At least 3 material assumptions or counter-hypotheses are explicitly stress-tested."
+    - "Each critical risk specifies concrete evidence needed to confirm or falsify it."
+  executive_brief:
+    - "Facts, inferences, and open uncertainties are clearly separated."
+    - "Recommendations include clear trade-offs, confidence ratings, and next verification steps."
+
+metadata:
+  domain: "research_team"
+  default_read_only: true

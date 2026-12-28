@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "venturegraph"
-version = "0.1.0"
-description = "Open-source LangGraph multi-agent Chief-of-Staff for solo founders and side-hustle portfolios."
+version = "0.2.0"
+description = "LangGraph hierarchical multi-agent control plane — prompt-driven executive orchestration, HITL approvals, pluggable adapters & zero-API-key MCP mode"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "VentureGraph Contributors" }]
-keywords = ["langgraph", "langchain", "multi-agent", "ai-agent", "side-hustle", "solo-founder", "hitl"]
+keywords = ["langgraph", "langchain", "multi-agent", "ai-agents", "mcp", "agent-orchestration", "human-in-the-loop"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

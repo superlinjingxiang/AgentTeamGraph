@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import typer
 import uvicorn
@@ -13,16 +14,22 @@ from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.table import Table
 
+from venturegraph.agents.preset_loader import list_presets
 from venturegraph.core.config import RuntimeSettings, save_portfolio_config
+from venturegraph.core.policy import PolicyViolation
 from venturegraph.core.schemas import (
     AdaptersConfig,
+    AgentSpec,
+    AgentStatus,
     ApprovalAction,
     ApprovalDecision,
     GitHubConfig,
+    MissionSpec,
     PortfolioConfig,
     RepoRef,
     RevenueEntry,
     RevenueGoal,
+    RiskLevel,
     TrackConfig,
 )
 from venturegraph.graph.runtime import VentureRuntime
@@ -31,11 +38,21 @@ from venturegraph.scanners.github_scanner import PortfolioScanner
 
 app = typer.Typer(
     name="vg",
-    help="VentureGraph: LangGraph Multi-Agent Chief-of-Staff for Solo Founders & Side-Hustle Portfolios.",
+    help="VentureGraph: Prompt-Driven Hierarchical Multi-Agent Control Plane & Chief-of-Staff.",
     no_args_is_help=True,
 )
 revenue_app = typer.Typer(help="Log and inspect side-hustle revenue entries.")
+mission_app = typer.Typer(
+    help="Initialize, run, and inspect v0.2 prompt-driven multi-agent missions.",
+    no_args_is_help=True,
+)
+agent_app = typer.Typer(
+    help="Spawn, list, update, assign, and terminate managed sub-agents.",
+    no_args_is_help=True,
+)
 app.add_typer(revenue_app, name="revenue")
+app.add_typer(mission_app, name="mission")
+app.add_typer(agent_app, name="agent")
 
 console = Console()
 
@@ -476,7 +493,7 @@ def serve(
     uvicorn.run(fastapi_app, host=host, port=port, log_level="info")
 
 
-def _render_completed_output(result: dict) -> None:
+def _render_completed_output(result: dict[str, Any]) -> None:
     plan_data = result.get("plan")
     if plan_data and plan_data.get("markdown_brief"):
         console.print()
@@ -492,6 +509,442 @@ def _render_completed_output(result: dict) -> None:
         for d in dispatches:
             table.add_row(d["work_order_id"], d["adapter_type"], d["status"], d["summary"])
         console.print(table)
+
+
+# ------------------------------------------------------------------
+# v0.2 Generic Control-Plane CLI Commands (`vg mission` & `vg agent`)
+# ------------------------------------------------------------------
+
+
+@mission_app.command("init")
+def mission_init(
+    prompt: str = typer.Option(..., "--prompt", help="Natural-language mission prompt."),
+    workspace: list[str] | None = typer.Option(
+        None, "--workspace", help="Local workspace directory to mount (repeatable)."
+    ),
+    role: str = typer.Option("", "--role", help="Optional top-level executive role."),
+    preset: str = typer.Option(
+        "",
+        "--preset",
+        help="Optional preset ID (e.g. software_delivery, research_team, solo_founder).",
+    ),
+    max_rounds: int = typer.Option(
+        3, "--max-rounds", min=1, max=20, help="Maximum autonomous feedback rounds."
+    ),
+    demo: bool = typer.Option(False, "--demo", help="Initialize in offline demo mode."),
+) -> None:
+    """Compile a prompt + workspace paths into a MissionSpec and root executive agent."""
+    rt = VentureRuntime(demo=demo)
+    try:
+        result = asyncio.run(
+            rt.init_mission(
+                prompt=prompt,
+                workspace_paths=workspace or [],
+                executive_role=role,
+                preset=preset.strip() or None,
+                max_rounds=max_rounds,
+            )
+        )
+    except (PolicyViolation, ValueError, FileNotFoundError) as exc:
+        console.print(f"[red]Failed to initialize mission:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    mission_data = result.get("mission", {})
+    root_data = result.get("root_agent", {})
+    agents_data = result.get("agents", [])
+    ws_lines = [
+        f"  - {ws['id']}: {ws['name']} ({ws['root_path']})"
+        for ws in mission_data.get("workspaces", [])
+    ]
+    ws_block = "\n".join(ws_lines) if ws_lines else "  (none)"
+
+    console.print(
+        Panel.fit(
+            f"[green]Mission initialized[/green]\n"
+            f"Mission ID: {mission_data.get('mission_id', '')}\n"
+            f"Thread ID: {result.get('thread_id', '')}\n"
+            f"Title: {mission_data.get('title', '')}\n"
+            f"Executive Role: {mission_data.get('executive_role', '')}\n"
+            f"Preset: {mission_data.get('preset') or '(none)'}\n"
+            f"Root Agent ID: {root_data.get('agent_id', '')}\n"
+            f"Total Agents: {len(agents_data)}\n"
+            f"Workspaces:\n{ws_block}",
+            title="VentureGraph v0.2 Mission",
+        )
+    )
+
+
+@mission_app.command("list")
+def mission_list(
+    status: str | None = typer.Option(None, "--status", help="Filter by mission status."),
+    demo: bool = typer.Option(False, "--demo", help="Read from demo SQLite store."),
+) -> None:
+    """List initialized v0.2 missions."""
+    rt = VentureRuntime(demo=demo)
+
+    async def _load() -> list[MissionSpec]:
+        await rt.initialize()
+        return await rt.app_store.list_missions(status=status)
+
+    missions = asyncio.run(_load())
+    table = Table(title=f"VentureGraph Missions ({len(missions)})")
+    table.add_column("Mission ID", style="cyan", no_wrap=True)
+    table.add_column("Title", style="bold")
+    table.add_column("Preset")
+    table.add_column("Role")
+    table.add_column("Workspaces", justify="right")
+    table.add_column("Max Rounds", justify="right")
+    for m in missions:
+        table.add_row(
+            m.mission_id,
+            m.title,
+            m.preset or "-",
+            m.executive_role,
+            str(len(m.workspaces)),
+            str(m.budget.max_rounds),
+        )
+    console.print(table)
+
+
+@mission_app.command("run")
+def mission_run(
+    mission_id: str = typer.Argument(..., help="Mission ID to execute."),
+    instruction: str = typer.Option(
+        "", "--instruction", help="Optional run-specific executive instruction."
+    ),
+    dry_run: bool = typer.Option(
+        True, "--dry-run/--execute", help="Simulate side effects vs execute approved adapters."
+    ),
+    demo: bool = typer.Option(False, "--demo", help="Run in offline demo mode."),
+) -> None:
+    """Run the v0.2 LangGraph autonomous feedback loop for a mission."""
+    rt = VentureRuntime(demo=demo)
+    try:
+        result = asyncio.run(
+            rt.start_mission_run(
+                mission_id=mission_id,
+                instruction=instruction,
+                dry_run=dry_run,
+            )
+        )
+    except (PolicyViolation, KeyError, LookupError, ValueError) as exc:
+        console.print(f"[red]Failed to run mission `{mission_id}`:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    status = str(result.get("status", "unknown"))
+    tid = str(result.get("thread_id", ""))
+    console.print(
+        Panel.fit(
+            f"Mission ID: {mission_id}\nThread ID: {tid}\nStatus: {status}",
+            title="VentureGraph Mission Run",
+        )
+    )
+    for step in result.get("node_trace", []):
+        console.print(f"  [green]•[/green] {step}")
+
+    if status == "interrupted":
+        console.print(
+            f"[yellow]Mission paused at HITL approval gate (thread_id={tid}). "
+            "Resume via MCP `vg_resume_approval` or API.[/yellow]"
+        )
+        return
+
+    _render_completed_output(result)
+
+
+@mission_app.command("report")
+def mission_report(
+    mission_id: str = typer.Argument(..., help="Mission ID to inspect."),
+    include_feedbacks: bool = typer.Option(
+        True, "--feedbacks/--no-feedbacks", help="Include sub-agent feedback summaries."
+    ),
+    demo: bool = typer.Option(False, "--demo", help="Read from demo SQLite store."),
+) -> None:
+    """Display the executive report, agent tree, and round verdicts for a mission."""
+    rt = VentureRuntime(demo=demo)
+    try:
+        report = asyncio.run(
+            rt.get_mission_report(mission_id, include_agent_feedbacks=include_feedbacks)
+        )
+    except (KeyError, LookupError, ValueError) as exc:
+        console.print(f"[red]Failed to load mission report:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    mission_data = report.get("mission", {})
+    agent_count = int(report.get("agent_count", len(report.get("agent_tree", []))))
+    rounds_data = report.get("rounds", [])
+    console.print(
+        Panel.fit(
+            f"Mission ID: {mission_data.get('mission_id', mission_id)}\n"
+            f"Title: {mission_data.get('title', '')}\n"
+            f"Objective: {mission_data.get('objective', '')}\n"
+            f"Agents: {agent_count} | Rounds: {len(rounds_data)}",
+            title="Mission Executive Report",
+        )
+    )
+
+    if rounds_data:
+        r_table = Table(title="Evaluation Rounds")
+        r_table.add_column("Round", justify="right")
+        r_table.add_column("Decision", style="cyan")
+        r_table.add_column("Summary")
+        for r in rounds_data:
+            r_table.add_row(
+                str(r.get("round_index", "")),
+                str(r.get("decision", "")),
+                str(r.get("summary", "")),
+            )
+        console.print(r_table)
+
+    brief = str(report.get("markdown_report") or report.get("markdown_brief") or "")
+    if not brief and isinstance(report.get("plan"), dict):
+        brief = str(report["plan"].get("markdown_brief") or "")
+    if brief:
+        console.print()
+        console.print(Markdown(brief))
+
+
+@mission_app.command("presets")
+def mission_presets() -> None:
+    """List available built-in v0.2 domain presets."""
+    presets = list_presets()
+    table = Table(title=f"Available VentureGraph Presets ({len(presets)})")
+    table.add_column("Preset ID", style="cyan", no_wrap=True)
+    table.add_column("Name", style="bold")
+    table.add_column("Executive Role")
+    table.add_column("Default Agents", justify="right")
+    table.add_column("Description")
+    for p in presets:
+        default_agents = p.get("default_agents", [])
+        agent_count = (
+            len(default_agents)
+            if isinstance(default_agents, list)
+            else int(p.get("default_agent_count", 0))
+        )
+        table.add_row(
+            str(p.get("preset_id", "")),
+            str(p.get("display_name", "")),
+            str(p.get("executive_role", "")),
+            str(agent_count),
+            str(p.get("description", "")),
+        )
+    console.print(table)
+
+
+@agent_app.command("spawn")
+def agent_spawn(
+    mission: str = typer.Option(..., "--mission", help="Target mission ID."),
+    parent: str = typer.Option(..., "--parent", help="Parent agent ID."),
+    name: str = typer.Option(..., "--name", help="Sub-agent display name."),
+    role: str = typer.Option(..., "--role", help="Sub-agent specialist role."),
+    prompt: str = typer.Option(..., "--prompt", help="Sub-agent system prompt."),
+    workspace_id: list[str] | None = typer.Option(
+        None, "--workspace-id", help="Scoped workspace ID (repeatable)."
+    ),
+    path: list[str] | None = typer.Option(
+        None, "--path", help="Allowed path inside mounted workspace (repeatable)."
+    ),
+    risk: str = typer.Option(
+        "read_only", "--risk", help="Risk ceiling: read_only | write_low | write_high."
+    ),
+    demo: bool = typer.Option(False, "--demo", help="Use demo SQLite store."),
+) -> None:
+    """Spawn a new scoped sub-agent under a parent agent."""
+    try:
+        risk_enum = RiskLevel(risk.strip())
+    except ValueError as exc:
+        console.print(f"[red]Invalid risk level `{risk}`:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    rt = VentureRuntime(demo=demo)
+
+    async def _spawn() -> tuple[AgentSpec, bool]:
+        await rt.initialize()
+        return await rt.agent_manager.spawn_agent(
+            mission_id=mission,
+            parent_id=parent,
+            name=name,
+            role=role,
+            system_prompt=prompt,
+            workspace_ids=workspace_id or None,
+            allowed_paths=path or None,
+            risk_ceiling=risk_enum,
+        )
+
+    try:
+        spec, requires_hitl = asyncio.run(_spawn())
+    except (PolicyViolation, KeyError, LookupError, ValueError) as exc:
+        console.print(f"[red]Spawn rejected:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        Panel.fit(
+            f"[green]Spawned sub-agent[/green]\n"
+            f"Agent ID: {spec.agent_id}\n"
+            f"Mission ID: {spec.mission_id}\n"
+            f"Parent ID: {spec.parent_id}\n"
+            f"Name: {spec.name} ({spec.role})\n"
+            f"Depth: {spec.depth} | Risk: {spec.risk_ceiling.value}\n"
+            f"Status: {spec.status.value} | Requires HITL: {requires_hitl}",
+            title="Sub-Agent Spawned",
+        )
+    )
+
+
+@agent_app.command("list")
+def agent_list(
+    mission: str | None = typer.Option(None, "--mission", help="Filter by mission ID."),
+    status: str | None = typer.Option(None, "--status", help="Filter by agent status."),
+    demo: bool = typer.Option(False, "--demo", help="Use demo SQLite store."),
+) -> None:
+    """List managed agents with lifecycle state and hierarchy depth."""
+    status_enum: AgentStatus | None = None
+    if status is not None and status.strip():
+        try:
+            status_enum = AgentStatus(status.strip())
+        except ValueError as exc:
+            console.print(f"[red]Invalid status `{status}`:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+    rt = VentureRuntime(demo=demo)
+
+    async def _load() -> list[AgentSpec]:
+        await rt.initialize()
+        return await rt.agent_manager.list_agents(mission_id=mission, status=status_enum)
+
+    agents = asyncio.run(_load())
+    table = Table(title=f"Managed Agents ({len(agents)})")
+    table.add_column("Agent ID", style="cyan", no_wrap=True)
+    table.add_column("Mission", no_wrap=True)
+    table.add_column("Parent", no_wrap=True)
+    table.add_column("Depth", justify="right")
+    table.add_column("Name", style="bold")
+    table.add_column("Role")
+    table.add_column("Risk")
+    table.add_column("Status")
+    for a in agents:
+        table.add_row(
+            a.agent_id,
+            a.mission_id,
+            a.parent_id or "-",
+            str(a.depth),
+            a.name,
+            a.role,
+            a.risk_ceiling.value,
+            a.status.value,
+        )
+    console.print(table)
+
+
+@agent_app.command("update")
+def agent_update(
+    agent_id: str = typer.Argument(..., help="Agent ID to update."),
+    status: str | None = typer.Option(None, "--status", help="New lifecycle status."),
+    prompt: str | None = typer.Option(None, "--prompt", help="Updated system prompt."),
+    timeout: int | None = typer.Option(None, "--timeout", help="Updated timeout in seconds."),
+    demo: bool = typer.Option(False, "--demo", help="Use demo SQLite store."),
+) -> None:
+    """Update a managed sub-agent's status, prompt, or timeout."""
+    status_enum: AgentStatus | None = None
+    if status is not None and status.strip():
+        try:
+            status_enum = AgentStatus(status.strip())
+        except ValueError as exc:
+            console.print(f"[red]Invalid status `{status}`:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+    rt = VentureRuntime(demo=demo)
+
+    async def _update() -> AgentSpec:
+        await rt.initialize()
+        return await rt.agent_manager.update_agent(
+            agent_id,
+            system_prompt=prompt,
+            status=status_enum,
+            timeout_seconds=timeout,
+        )
+
+    try:
+        updated = asyncio.run(_update())
+    except (PolicyViolation, KeyError, LookupError, ValueError) as exc:
+        console.print(f"[red]Update rejected:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[green]Updated agent[/green] {updated.agent_id} "
+        f"(status={updated.status.value}, timeout={updated.timeout_seconds}s)."
+    )
+
+
+@agent_app.command("terminate")
+def agent_terminate(
+    agent_id: str = typer.Argument(..., help="Agent ID to terminate."),
+    reason: str = typer.Option(
+        "terminated by executive", "--reason", help="Audit reason for termination."
+    ),
+    cascade: bool = typer.Option(
+        True, "--cascade/--no-cascade", help="Cascade termination to descendant sub-agents."
+    ),
+    demo: bool = typer.Option(False, "--demo", help="Use demo SQLite store."),
+) -> None:
+    """Terminate a managed agent (and optionally all its descendants)."""
+    rt = VentureRuntime(demo=demo)
+
+    async def _term() -> list[AgentSpec]:
+        await rt.initialize()
+        return await rt.agent_manager.terminate_agent(agent_id, reason=reason, cascade=cascade)
+
+    try:
+        terminated = asyncio.run(_term())
+    except (KeyError, LookupError, ValueError) as exc:
+        console.print(f"[red]Termination failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    ids = ", ".join(a.agent_id for a in terminated)
+    console.print(f"[yellow]Terminated {len(terminated)} agent(s):[/yellow] {ids}")
+
+
+@agent_app.command("assign")
+def agent_assign(
+    agent_id: str = typer.Argument(..., help="Target agent ID."),
+    title: str = typer.Option(..., "--title", help="Assignment title."),
+    instruction: str = typer.Option(..., "--instruction", help="Scoped task instruction."),
+    criteria: list[str] | None = typer.Option(
+        None, "--criteria", help="Acceptance criterion (repeatable)."
+    ),
+    dry_run: bool = typer.Option(
+        True, "--dry-run/--execute", help="Simulate side effects vs execute."
+    ),
+    demo: bool = typer.Option(False, "--demo", help="Run in offline demo mode."),
+) -> None:
+    """Assign a task directly to a managed sub-agent and display its structured feedback."""
+    rt = VentureRuntime(demo=demo)
+    try:
+        result = asyncio.run(
+            rt.assign_task(
+                agent_id=agent_id,
+                title=title,
+                instruction=instruction,
+                acceptance_criteria=criteria or [],
+                dry_run=dry_run,
+            )
+        )
+    except (PolicyViolation, KeyError, LookupError, ValueError) as exc:
+        console.print(f"[red]Assignment failed:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    feedback = result.get("feedback", result)
+    findings = feedback.get("key_findings", [])
+    findings_block = "\n".join(f"  - {item}" for item in findings) if findings else "  (none)"
+    console.print(
+        Panel.fit(
+            f"Agent ID: {feedback.get('agent_id', agent_id)}\n"
+            f"Status: {feedback.get('status', 'completed')}\n"
+            f"Summary: {feedback.get('summary', '')}\n"
+            f"Key Findings:\n{findings_block}",
+            title=f"Assignment Result: {title}",
+        )
+    )
 
 
 if __name__ == "__main__":

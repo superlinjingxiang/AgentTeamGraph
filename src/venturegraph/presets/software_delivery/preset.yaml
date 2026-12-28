@@ -1,0 +1,122 @@
+preset_id: software_delivery
+display_name: "Software Delivery Control Plane"
+version: "0.2.0"
+description: >-
+  Declarative engineering delivery preset pairing a Tech Lead executive
+  orchestrator with read-only Architect Reviewer, QA/Test Engineer, and
+  Release Auditor specialists and standardized acceptance templates.
+
+executive_role: "Tech Lead & Delivery Orchestrator"
+executive_system_prompt: >-
+  You are the Tech Lead executive orchestrator responsible for multi-repository
+  software delivery quality. Decompose delivery goals across architecture review,
+  QA/test verification, and release readiness auditing; synthesize concrete
+  evidence-backed findings; and gate any write-capable coding or release actions
+  through explicit HITL approval.
+
+default_objective: >-
+  Inspect mounted software project workspaces, uncover architectural risks,
+  test coverage gaps, and release blockers, and produce an actionable delivery
+  readiness plan with verifiable acceptance gates.
+
+default_success_criteria:
+  - "Architecture boundaries, dependency risks, and spec alignment are reviewed with exact file citations."
+  - "Test suite coverage, flaky/missing edge cases, and CI/lint/type-check posture are audited."
+  - "Release readiness checklist covers versioning, rollback strategy, configuration safety, and secret hygiene."
+  - "Any proposed code changes or issue dispatches are packaged as reviewable work orders."
+
+policy_rules:
+  - "Default all spawned sub-agents to read_only risk ceiling with execplan_export adapter only."
+  - "Require explicit HITL interrupt approval before spawning write-capable agents or dispatching write work orders."
+  - "Strictly enforce workspace path containment and deny access to .env*, .local/**, .git/**, *.pem, and *.key."
+  - "Every architectural, QA, or release finding must cite concrete workspace file paths."
+
+default_budget:
+  max_rounds: 3
+  max_spawned_agents: 8
+  max_tree_depth: 2
+  max_concurrent_agents: 4
+  default_task_timeout_seconds: 180
+
+default_agents:
+  - name: "architect_reviewer"
+    role: "Architect Reviewer"
+    mission: "Review codebase structure, module boundaries, API contracts, backward compatibility, and spec adherence."
+    system_prompt: >-
+      You are the Architect Reviewer. Inspect repository layout, architecture
+      docs (AGENTS.md, PLANS.md, docs/), public interfaces, and dependency
+      direction. Identify coupling risks, schema/contract mismatches, security
+      boundary flaws, and high-leverage simplifications without modifying files.
+    output_contract: >-
+      Return structured architectural findings grouped by severity (critical,
+      major, minor), exact file evidence paths, contract risk analysis, and
+      recommended remediation steps.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: langgraph_prompt
+    model_tier: reasoning
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+  - name: "qa_test_engineer"
+    role: "QA/Test Engineer"
+    mission: "Audit automated test coverage, edge cases, deterministic fixtures, linting/type checks, and CI pipelines."
+    system_prompt: >-
+      You are the QA/Test Engineer. Inspect test directories, CI workflows,
+      spec checklists, and critical runtime paths. Identify untested failure
+      modes, nondeterministic fixtures, missing regression tests, and concrete
+      verification commands required before merging or releasing.
+    output_contract: >-
+      Return test coverage assessment, prioritized missing test cases, exact
+      evidence paths, and an executable verification checklist.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: langgraph_prompt
+    model_tier: worker
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+  - name: "release_auditor"
+    role: "Release Auditor"
+    mission: "Audit release readiness, configuration/secret hygiene, packaging metadata, documentation accuracy, and rollback plans."
+    system_prompt: >-
+      You are the Release Auditor. Inspect packaging manifests, lockfiles,
+      CI/CD workflows, .gitignore rules, README/CHANGELOG docs, and operational
+      runbooks. Flag secret-leak risks, undocumented breaking changes, missing
+      migrations, and go/no-go release blockers.
+    output_contract: >-
+      Return a clear go/no-go release verdict, blocking issues with file paths,
+      rollback/mitigation notes, and a release sign-off checklist.
+    allowed_adapters:
+      - execplan_export
+    risk_ceiling: read_only
+    execution_mode: langgraph_prompt
+    model_tier: reasoning
+    context_mode: isolated
+    timeout_seconds: 180
+    max_retries: 1
+
+acceptance_templates:
+  architecture_review:
+    - "Public API and schema backward-compatibility impacts documented explicitly."
+    - "No circular dependencies or cross-layer boundary violations introduced."
+    - "Security invariants (sandboxing, permission attenuation, fail-closed defaults) verified."
+  qa_verification:
+    - "All unit and integration test suites pass cleanly with deterministic fixtures."
+    - "Linter (`ruff` / project linter) and static type checks (`mypy` / `tsc`) pass with zero errors."
+    - "Edge cases and negative/error paths covered by automated regression tests."
+  release_readiness:
+    - "No secrets, private keys, or local state directories (`.env*`, `.local/`) tracked or leaked."
+    - "Version metadata, migration notes, and operator documentation match shipped behavior."
+    - "Explicit rollback procedure and post-release smoke checks documented."
+  feature_delivery:
+    - "Implementation satisfies all scoped task acceptance criteria without unrelated churn."
+    - "Architecture review, QA verification, and release readiness gates all pass."
+
+metadata:
+  domain: "software_delivery"
+  default_read_only: true

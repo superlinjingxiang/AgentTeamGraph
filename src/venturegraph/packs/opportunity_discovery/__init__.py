@@ -1,1 +1,1 @@
-"""Track 3 Opportunity Discovery & Dormant Asset Monetization LangGraph Pack."""
+"""Backward-compatible shim for Opportunity Discovery LangGraph Pack."""

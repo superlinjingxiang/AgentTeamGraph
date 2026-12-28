@@ -11,8 +11,10 @@ from mcp.server.fastmcp import FastMCP
 
 from venturegraph.adapters.registry import AdapterRegistry
 from venturegraph.core.config import RuntimeSettings
+from venturegraph.core.policy import PolicyViolation
 from venturegraph.core.schemas import (
     AdapterType,
+    AgentStatus,
     ApprovalDecision,
     ExecutivePlan,
     RevenueEntry,
@@ -29,6 +31,43 @@ from venturegraph.packs.registry import PackRegistry
 
 def _json_dumps(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+def _parse_str_list(raw: str, *, allow_delimited: bool = False) -> list[str]:
+    """Parse a JSON string array or (optionally) comma/newline-delimited string into a list."""
+    text = raw.strip()
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        if not allow_delimited:
+            raise
+        if Path(text).exists():
+            return [text]
+        items: list[str] = []
+        for line in text.splitlines():
+            for chunk in line.split(","):
+                cleaned = chunk.strip().strip('"').strip("'")
+                if cleaned:
+                    items.append(cleaned)
+        return items
+
+    if isinstance(parsed, list):
+        return [str(item).strip() for item in parsed if str(item).strip()]
+    if isinstance(parsed, str):
+        cleaned = parsed.strip()
+        if not cleaned:
+            return []
+        if allow_delimited and not Path(cleaned).exists():
+            return [
+                chunk.strip()
+                for line in cleaned.splitlines()
+                for chunk in line.split(",")
+                if chunk.strip()
+            ]
+        return [cleaned]
+    raise ValueError(f"Expected a JSON list of strings, got {type(parsed).__name__}.")
 
 
 def create_mcp_server(
@@ -299,6 +338,315 @@ def create_mcp_server(
     async def venturegraph_list_packs() -> str:
         """List installed pluggable LangGraph Track Packs."""
         return _json_dumps({"packs": PackRegistry().list_packs()})
+
+    # ------------------------------------------------------------------
+    # v0.2 Generic Hierarchical Control-Plane MCP Tools (vg_*)
+    # ------------------------------------------------------------------
+
+    @mcp.tool()
+    async def vg_init_mission(
+        prompt: str,
+        workspace_paths_json: str = "[]",
+        executive_role: str = "",
+        preset: str = "",
+        max_rounds: int = 3,
+    ) -> str:
+        """Compile a natural-language prompt and workspace paths into a MissionSpec and root executive agent."""
+        try:
+            workspace_paths = _parse_str_list(workspace_paths_json, allow_delimited=True)
+        except (ValueError, json.JSONDecodeError) as exc:
+            return _json_dumps({"error": f"Invalid workspace_paths_json: {exc}"})
+
+        rt = _runtime()
+        try:
+            result = await rt.init_mission(
+                prompt=prompt,
+                workspace_paths=workspace_paths,
+                executive_role=executive_role,
+                preset=preset.strip() or None,
+                max_rounds=max_rounds,
+            )
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            return _json_dumps({"error": str(exc)})
+        return _json_dumps(result)
+
+    @mcp.tool()
+    async def vg_spawn_agent(
+        mission_id: str,
+        parent_id: str,
+        name: str,
+        role: str,
+        system_prompt: str,
+        workspace_ids_json: str = "[]",
+        allowed_paths_json: str = "[]",
+        allowed_adapters_json: str = '["execplan_export"]',
+        risk_ceiling: str = "read_only",
+    ) -> str:
+        """Spawn a scoped sub-agent under parent_id with monotonic PolicyEngine permission attenuation."""
+        try:
+            workspace_ids = _parse_str_list(workspace_ids_json, allow_delimited=True)
+            allowed_paths = _parse_str_list(allowed_paths_json, allow_delimited=True)
+            raw_adapters = _parse_str_list(allowed_adapters_json, allow_delimited=True)
+            adapters = (
+                [AdapterType(item) for item in raw_adapters]
+                if raw_adapters
+                else [AdapterType.EXECPLAN_EXPORT]
+            )
+            risk = RiskLevel(risk_ceiling.strip())
+        except (ValueError, json.JSONDecodeError) as exc:
+            return _json_dumps({"error": f"Invalid spawn arguments: {exc}"})
+
+        rt = _runtime()
+        await rt.initialize()
+        try:
+            spec, requires_hitl = await rt.agent_manager.spawn_agent(
+                mission_id=mission_id,
+                parent_id=parent_id,
+                name=name,
+                role=role,
+                system_prompt=system_prompt,
+                workspace_ids=workspace_ids or None,
+                allowed_paths=allowed_paths or None,
+                allowed_adapters=adapters,
+                risk_ceiling=risk,
+            )
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+
+        return _json_dumps(
+            {
+                "status": spec.status.value,
+                "requires_hitl": requires_hitl,
+                "agent": spec.model_dump(mode="json"),
+            }
+        )
+
+    @mcp.tool()
+    async def vg_list_agents(
+        mission_id: str = "",
+        status: str = "",
+        parent_id: str = "",
+    ) -> str:
+        """Return managed agents and hierarchical org tree filtered by mission, status, or parent."""
+        status_enum: AgentStatus | None = None
+        if status.strip():
+            try:
+                status_enum = AgentStatus(status.strip())
+            except ValueError as exc:
+                return _json_dumps({"error": f"Invalid status `{status}`: {exc}"})
+
+        rt = _runtime()
+        await rt.initialize()
+        mid = mission_id.strip() or None
+        pid = parent_id.strip() or None
+        agents = await rt.agent_manager.list_agents(
+            mission_id=mid,
+            status=status_enum,
+            parent_id=pid,
+        )
+        tree = await rt.agent_manager.get_agent_tree(mid) if mid else []
+        return _json_dumps(
+            {
+                "count": len(agents),
+                "agents": [a.model_dump(mode="json") for a in agents],
+                "tree": tree,
+            }
+        )
+
+    @mcp.tool()
+    async def vg_update_agent(
+        agent_id: str,
+        system_prompt: str = "",
+        status: str = "",
+        allowed_paths_json: str = "",
+        timeout_seconds: int = 0,
+    ) -> str:
+        """Update a managed sub-agent's prompt, status, path scope, or timeout while blocking escalation."""
+        status_enum: AgentStatus | None = None
+        if status.strip():
+            try:
+                status_enum = AgentStatus(status.strip())
+            except ValueError as exc:
+                return _json_dumps({"error": f"Invalid status `{status}`: {exc}"})
+
+        allowed_paths: list[str] | None = None
+        if allowed_paths_json.strip():
+            try:
+                allowed_paths = _parse_str_list(allowed_paths_json, allow_delimited=True)
+            except (ValueError, json.JSONDecodeError) as exc:
+                return _json_dumps({"error": f"Invalid allowed_paths_json: {exc}"})
+
+        rt = _runtime()
+        await rt.initialize()
+        try:
+            updated = await rt.agent_manager.update_agent(
+                agent_id,
+                system_prompt=system_prompt if system_prompt.strip() else None,
+                status=status_enum,
+                allowed_paths=allowed_paths,
+                timeout_seconds=timeout_seconds if timeout_seconds > 0 else None,
+            )
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+
+        return _json_dumps(
+            {
+                "status": "updated",
+                "agent": updated.model_dump(mode="json"),
+            }
+        )
+
+    @mcp.tool()
+    async def vg_terminate_agent(
+        agent_id: str,
+        reason: str = "terminated by executive",
+        cascade: bool = True,
+    ) -> str:
+        """Terminate a managed agent and optionally cascade termination to all descendants."""
+        rt = _runtime()
+        await rt.initialize()
+        try:
+            terminated = await rt.agent_manager.terminate_agent(
+                agent_id,
+                reason=reason,
+                cascade=cascade,
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+
+        return _json_dumps(
+            {
+                "status": "terminated",
+                "terminated_count": len(terminated),
+                "terminated_agent_ids": [a.agent_id for a in terminated],
+                "terminated_agents": [a.model_dump(mode="json") for a in terminated],
+            }
+        )
+
+    @mcp.tool()
+    async def vg_assign_task(
+        agent_id: str,
+        title: str,
+        instruction: str,
+        acceptance_criteria_json: str = "[]",
+        dry_run: bool = True,
+    ) -> str:
+        """Dispatch a scoped AgentAssignment to a managed sub-agent and persist structured AgentFeedback."""
+        try:
+            criteria = _parse_str_list(acceptance_criteria_json, allow_delimited=True)
+        except (ValueError, json.JSONDecodeError) as exc:
+            return _json_dumps({"error": f"Invalid acceptance_criteria_json: {exc}"})
+
+        rt = _runtime()
+        try:
+            result = await rt.assign_task(
+                agent_id=agent_id,
+                title=title,
+                instruction=instruction,
+                acceptance_criteria=criteria,
+                dry_run=dry_run,
+            )
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+        return _json_dumps(result)
+
+    @mcp.tool()
+    async def vg_run_mission(
+        mission_id: str,
+        instruction: str = "",
+        dry_run: bool = True,
+    ) -> str:
+        """Run the v0.2 LangGraph autonomous mission loop until convergence or HITL interrupt()."""
+        rt = _runtime()
+        try:
+            result = await rt.start_mission_run(
+                mission_id=mission_id,
+                instruction=instruction,
+                dry_run=dry_run,
+            )
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+        return _json_dumps(result)
+
+    @mcp.tool()
+    async def vg_resume_approval(
+        thread_id: str,
+        action: str = "approve_all",
+        decisions_json: str = "",
+    ) -> str:
+        """Resume a paused v0.2 HITL interrupt() via Command(resume=...) for WorkOrders or write-capable spawns."""
+        rt = _runtime()
+        decisions: Any
+        if decisions_json.strip():
+            try:
+                parsed = json.loads(decisions_json)
+            except json.JSONDecodeError as exc:
+                return _json_dumps({"error": f"Invalid decisions_json: {exc}"})
+            if isinstance(parsed, list):
+                try:
+                    decisions = [ApprovalDecision.model_validate(item) for item in parsed]
+                except ValueError:
+                    decisions = {"decisions": parsed}
+            elif isinstance(parsed, dict):
+                decisions = parsed
+            else:
+                return _json_dumps({"error": "decisions_json must be a JSON object or list."})
+        else:
+            if action not in ("approve_all", "reject_all"):
+                return _json_dumps({"error": "action must be 'approve_all' or 'reject_all'."})
+            decisions = action
+
+        pending = await rt.get_pending_mission_approval(thread_id)
+        if pending is None:
+            return _json_dumps(
+                {"error": f"No paused mission HITL interrupt found for thread `{thread_id}`."}
+            )
+
+        try:
+            result = await rt.resume_mission_run(thread_id=thread_id, decisions=decisions)
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+        return _json_dumps(result)
+
+    @mcp.tool()
+    async def vg_get_mission_report(
+        mission_id: str,
+        include_agent_feedbacks: bool = True,
+    ) -> str:
+        """Return executive summary, round verdicts, agent tree, open blockers, and feedbacks for a mission."""
+        rt = _runtime()
+        try:
+            report = await rt.get_mission_report(
+                mission_id,
+                include_agent_feedbacks=include_agent_feedbacks,
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
+        return _json_dumps(report)
 
     return mcp
 

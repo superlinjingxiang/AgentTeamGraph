@@ -9,9 +9,15 @@ from typing import Any
 import aiosqlite
 
 from venturegraph.core.schemas import (
+    AgentAssignment,
+    AgentFeedback,
+    AgentSpec,
+    AgentStatus,
     ApprovalDecision,
     DispatchResult,
+    EvaluationVerdict,
     ExecutivePlan,
+    MissionSpec,
     RepoTelemetry,
     RevenueEntry,
     WorkOrder,
@@ -91,6 +97,57 @@ CREATE TABLE IF NOT EXISTS run_events (
     summary TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS missions (
+    mission_id TEXT PRIMARY KEY,
+    thread_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    raw_prompt TEXT NOT NULL,
+    preset TEXT,
+    status TEXT NOT NULL,
+    manifest_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS managed_agents (
+    agent_id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL,
+    parent_id TEXT,
+    depth INTEGER NOT NULL DEFAULT 0,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    status TEXT NOT NULL,
+    risk_ceiling TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_assignments (
+    assignment_id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    round_index INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    assignment_json TEXT NOT NULL,
+    feedback_json TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mission_rounds (
+    id TEXT PRIMARY KEY,
+    mission_id TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    round_index INTEGER NOT NULL,
+    decision TEXT NOT NULL,
+    verdict_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_managed_agents_mission ON managed_agents(mission_id, parent_id);
+CREATE INDEX IF NOT EXISTS idx_assignments_mission_round ON agent_assignments(mission_id, round_index);
 """
 
 
@@ -452,3 +509,337 @@ class AppStore:
             }
             for r in rows
         ]
+
+    # ------------------------------------------------------------------
+    # v0.2 Control-Plane Persistence: Missions, Agents, Assignments, Rounds
+    # ------------------------------------------------------------------
+
+    async def save_mission(
+        self,
+        mission: MissionSpec,
+        *,
+        thread_id: str = "",
+        status: str = "active",
+    ) -> None:
+        now = utc_now_iso()
+        fallback_thread_id = thread_id or mission.mission_id
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO missions
+                (mission_id, thread_id, title, raw_prompt, preset, status, manifest_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(mission_id) DO UPDATE SET
+                    thread_id = COALESCE(NULLIF(?, ''), missions.thread_id),
+                    title = excluded.title,
+                    raw_prompt = excluded.raw_prompt,
+                    preset = excluded.preset,
+                    status = excluded.status,
+                    manifest_json = excluded.manifest_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    mission.mission_id,
+                    fallback_thread_id,
+                    mission.title,
+                    mission.raw_prompt,
+                    mission.preset,
+                    status,
+                    mission.model_dump_json(),
+                    now,
+                    now,
+                    thread_id,
+                ),
+            )
+            await db.commit()
+
+    async def get_mission(self, mission_id: str) -> MissionSpec | None:
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                "SELECT manifest_json FROM missions WHERE mission_id = ?",
+                (mission_id,),
+            )
+            row = await cursor.fetchone()
+        if not row:
+            return None
+        return MissionSpec.model_validate_json(row[0])
+
+    async def list_missions(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[MissionSpec]:
+        query = "SELECT manifest_json FROM missions"
+        params: list[Any] = []
+        if status is not None:
+            query += " WHERE status = ?"
+            params.append(status)
+        query += " ORDER BY updated_at DESC, created_at DESC LIMIT ?"
+        params.append(limit)
+
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(query, params)
+            rows = await cursor.fetchall()
+        return [MissionSpec.model_validate_json(row[0]) for row in rows]
+
+    async def save_agent(self, agent: AgentSpec) -> None:
+        now = utc_now_iso()
+        stored = agent.model_copy(update={"updated_at": now})
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO managed_agents
+                (agent_id, mission_id, parent_id, depth, name, role, status, risk_ceiling, spec_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(agent_id) DO UPDATE SET
+                    mission_id = excluded.mission_id,
+                    parent_id = excluded.parent_id,
+                    depth = excluded.depth,
+                    name = excluded.name,
+                    role = excluded.role,
+                    status = excluded.status,
+                    risk_ceiling = excluded.risk_ceiling,
+                    spec_json = excluded.spec_json,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    stored.agent_id,
+                    stored.mission_id,
+                    stored.parent_id,
+                    stored.depth,
+                    stored.name,
+                    stored.role,
+                    stored.status.value,
+                    stored.risk_ceiling.value,
+                    stored.model_dump_json(),
+                    stored.created_at,
+                    stored.updated_at,
+                ),
+            )
+            await db.commit()
+
+    async def get_agent(self, agent_id: str) -> AgentSpec | None:
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                "SELECT spec_json FROM managed_agents WHERE agent_id = ?",
+                (agent_id,),
+            )
+            row = await cursor.fetchone()
+        if not row:
+            return None
+        return AgentSpec.model_validate_json(row[0])
+
+    async def list_agents(
+        self,
+        *,
+        mission_id: str | None = None,
+        status: AgentStatus | None = None,
+        parent_id: str | None = None,
+        limit: int = 100,
+    ) -> list[AgentSpec]:
+        query = "SELECT spec_json FROM managed_agents"
+        clauses: list[str] = []
+        params: list[Any] = []
+        if mission_id is not None:
+            clauses.append("mission_id = ?")
+            params.append(mission_id)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status.value)
+        if parent_id is not None:
+            clauses.append("parent_id = ?")
+            params.append(parent_id)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY depth ASC, created_at ASC LIMIT ?"
+        params.append(limit)
+
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(query, params)
+            rows = await cursor.fetchall()
+        return [AgentSpec.model_validate_json(row[0]) for row in rows]
+
+    async def update_agent_status(
+        self,
+        agent_id: str,
+        status: AgentStatus,
+        *,
+        termination_reason: str | None = None,
+    ) -> AgentSpec | None:
+        existing = await self.get_agent(agent_id)
+        if existing is None:
+            return None
+
+        updates: dict[str, Any] = {
+            "status": status,
+            "updated_at": utc_now_iso(),
+        }
+        if termination_reason is not None:
+            updates["termination_reason"] = termination_reason
+        updated = existing.model_copy(update=updates)
+
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                UPDATE managed_agents
+                SET status = ?, spec_json = ?, updated_at = ?
+                WHERE agent_id = ?
+                """,
+                (
+                    updated.status.value,
+                    updated.model_dump_json(),
+                    updated.updated_at,
+                    updated.agent_id,
+                ),
+            )
+            await db.commit()
+        return updated
+
+    async def save_assignment(
+        self,
+        assignment: AgentAssignment,
+        *,
+        status: str = "running",
+    ) -> None:
+        now = utc_now_iso()
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO agent_assignments
+                (assignment_id, mission_id, agent_id, round_index, status, assignment_json, feedback_json, started_at, finished_at)
+                VALUES (?, ?, ?, ?, ?, ?, NULL, ?, NULL)
+                ON CONFLICT(assignment_id) DO UPDATE SET
+                    mission_id = excluded.mission_id,
+                    agent_id = excluded.agent_id,
+                    round_index = excluded.round_index,
+                    status = excluded.status,
+                    assignment_json = excluded.assignment_json
+                """,
+                (
+                    assignment.assignment_id,
+                    assignment.mission_id,
+                    assignment.agent_id,
+                    assignment.round_index,
+                    status,
+                    assignment.model_dump_json(),
+                    now,
+                ),
+            )
+            await db.commit()
+
+    async def update_assignment_feedback(
+        self,
+        assignment_id: str,
+        feedback: AgentFeedback,
+    ) -> None:
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                UPDATE agent_assignments
+                SET status = ?, feedback_json = ?, finished_at = ?
+                WHERE assignment_id = ?
+                """,
+                (
+                    feedback.status,
+                    feedback.model_dump_json(),
+                    feedback.completed_at,
+                    assignment_id,
+                ),
+            )
+            await db.commit()
+
+    async def list_assignments(
+        self,
+        *,
+        mission_id: str | None = None,
+        agent_id: str | None = None,
+        round_index: int | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        query = (
+            "SELECT assignment_id, mission_id, agent_id, round_index, status, "
+            "assignment_json, feedback_json, started_at, finished_at "
+            "FROM agent_assignments"
+        )
+        clauses: list[str] = []
+        params: list[Any] = []
+        if mission_id is not None:
+            clauses.append("mission_id = ?")
+            params.append(mission_id)
+        if agent_id is not None:
+            clauses.append("agent_id = ?")
+            params.append(agent_id)
+        if round_index is not None:
+            clauses.append("round_index = ?")
+            params.append(round_index)
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY round_index ASC, started_at ASC LIMIT ?"
+        params.append(limit)
+
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(query, params)
+            rows = await cursor.fetchall()
+
+        return [
+            {
+                "assignment_id": r[0],
+                "mission_id": r[1],
+                "agent_id": r[2],
+                "round_index": r[3],
+                "status": r[4],
+                "assignment": json.loads(r[5]),
+                "feedback": json.loads(r[6]) if r[6] else None,
+                "started_at": r[7],
+                "finished_at": r[8],
+            }
+            for r in rows
+        ]
+
+    async def save_mission_round(
+        self,
+        mission_id: str,
+        thread_id: str,
+        verdict: EvaluationVerdict,
+    ) -> str:
+        round_id = new_id("rnd")
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute(
+                """
+                INSERT INTO mission_rounds
+                (id, mission_id, thread_id, round_index, decision, verdict_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    round_id,
+                    mission_id,
+                    thread_id,
+                    verdict.round_index,
+                    verdict.decision,
+                    verdict.model_dump_json(),
+                    utc_now_iso(),
+                ),
+            )
+            await db.commit()
+        return round_id
+
+    async def list_mission_rounds(
+        self,
+        mission_id: str,
+        *,
+        limit: int = 50,
+    ) -> list[EvaluationVerdict]:
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT verdict_json
+                FROM mission_rounds
+                WHERE mission_id = ?
+                ORDER BY round_index ASC, created_at ASC
+                LIMIT ?
+                """,
+                (mission_id, limit),
+            )
+            rows = await cursor.fetchall()
+        return [EvaluationVerdict.model_validate_json(row[0]) for row in rows]

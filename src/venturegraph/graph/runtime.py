@@ -12,21 +12,32 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
+from venturegraph.agents.manager import AgentManagerService
+from venturegraph.agents.prompt_runner import PromptSubAgentRunner
 from venturegraph.core.config import RuntimeSettings, load_portfolio_config
 from venturegraph.core.llm import ModelRouter
+from venturegraph.core.policy import PolicyEngine, PolicyViolation
 from venturegraph.core.schemas import (
     AdaptersConfig,
     AdapterType,
+    AgentAssignment,
+    AgentFeedback,
+    AgentSpec,
+    AgentStatus,
     ApprovalAction,
     ApprovalDecision,
     CliAgentConfig,
     CommitSummary,
     DispatchResult,
+    EvaluationVerdict,
+    ExecutionBudget,
+    ExecutionMode,
     ExecutivePlan,
     GitHubConfig,
     LifecycleStage,
     LocalToolConfig,
     McpServerConfig,
+    MissionSpec,
     PendingApprovalPayload,
     PortfolioConfig,
     RepoRef,
@@ -39,10 +50,14 @@ from venturegraph.core.schemas import (
     TrackDiagnosis,
     WorkOrder,
     WorkOrderStatus,
+    WorkspaceAccessMode,
+    WorkspaceMount,
     new_id,
 )
 from venturegraph.graph.ceo_graph import build_ceo_graph
+from venturegraph.graph.orchestrator_graph import build_mission_graph
 from venturegraph.scanners.github_scanner import PortfolioScanner
+from venturegraph.scanners.local_scanner import LocalWorkspaceScanner
 from venturegraph.storage.app_store import AppStore
 
 _ALLOWED_MSGPACK_MODULES = [
@@ -72,6 +87,16 @@ _ALLOWED_MSGPACK_MODULES = [
         RevenueEntry,
         ExecutivePlan,
         PendingApprovalPayload,
+        AgentStatus,
+        ExecutionMode,
+        WorkspaceAccessMode,
+        WorkspaceMount,
+        ExecutionBudget,
+        AgentSpec,
+        AgentAssignment,
+        AgentFeedback,
+        MissionSpec,
+        EvaluationVerdict,
     )
 ]
 
@@ -109,6 +134,9 @@ class VentureRuntime:
         self.checkpoint_db = self.settings.checkpoint_db_path(root=root_dir, demo=demo)
         self.artifacts_dir = self.settings.artifacts_dir(root=root_dir)
         self.router = ModelRouter(settings=self.settings, force_demo=demo)
+        self.policy_engine = PolicyEngine()
+        self.agent_manager = AgentManagerService(self.app_store, policy=self.policy_engine)
+        self.prompt_runner = PromptSubAgentRunner(router=self.router, policy=self.policy_engine)
 
     async def initialize(self) -> None:
         await self.app_store.initialize()
@@ -333,6 +361,378 @@ class VentureRuntime:
             interrupts = getattr(task, "interrupts", None) or ()
             for intr in interrupts:
                 val = getattr(intr, "value", None)
-                if isinstance(val, dict) and "work_orders" in val:
+                if isinstance(val, dict) and "work_orders" in val and val.get("kind") != "mission_hitl":
                     return PendingApprovalPayload.model_validate(val)
         return None
+
+    @staticmethod
+    def _extract_mission_interrupt(snapshot: Any) -> dict[str, Any] | None:
+        tasks = getattr(snapshot, "tasks", None) or ()
+        for task in tasks:
+            interrupts = getattr(task, "interrupts", None) or ()
+            for intr in interrupts:
+                val = getattr(intr, "value", None)
+                if isinstance(val, dict) and (
+                    val.get("kind") == "mission_hitl"
+                    or "pending_spawns" in val
+                    or "work_orders" in val
+                ):
+                    return dict(val)
+        return None
+
+    # ------------------------------------------------------------------
+    # v0.2 Generic Hierarchical Mission Control-Plane Runtime Methods
+    # ------------------------------------------------------------------
+
+    async def init_mission(
+        self,
+        *,
+        prompt: str,
+        workspace_paths: list[str],
+        executive_role: str = "",
+        preset: str | None = None,
+        max_rounds: int = 3,
+        thread_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Compile, validate, and persist a new MissionSpec, root executive agent, and preset agents."""
+        await self.initialize()
+        tid = thread_id or new_id("thread")
+        mission, root_agent = await self.agent_manager.init_mission(
+            prompt=prompt,
+            workspace_paths=workspace_paths,
+            executive_role=executive_role,
+            preset=preset,
+            max_rounds=max_rounds,
+            router=self.router,
+            demo=self.demo,
+            thread_id=tid,
+        )
+        agents = await self.agent_manager.list_agents(mission_id=mission.mission_id)
+        return {
+            "mission_id": mission.mission_id,
+            "thread_id": tid,
+            "mission": mission.model_dump(mode="json"),
+            "root_agent": root_agent.model_dump(mode="json"),
+            "agents": [a.model_dump(mode="json") for a in agents],
+        }
+
+    async def assign_task(
+        self,
+        *,
+        agent_id: str,
+        title: str,
+        instruction: str,
+        focus_paths: list[str] | None = None,
+        acceptance_criteria: list[str] | None = None,
+        round_index: int = 1,
+        dry_run: bool = True,
+    ) -> dict[str, Any]:
+        """Dispatch a scoped AgentAssignment directly to a managed agent and record feedback."""
+        await self.initialize()
+        agent = await self.app_store.get_agent(agent_id)
+        if agent is None:
+            raise ValueError(f"Agent `{agent_id}` not found.")
+        if agent.status in {
+            AgentStatus.PROPOSED,
+            AgentStatus.TERMINATED,
+            AgentStatus.WAITING_HITL,
+        }:
+            raise PolicyViolation(
+                f"Cannot assign task to agent `{agent_id}` with status `{agent.status.value}`."
+            )
+
+        mission = await self.app_store.get_mission(agent.mission_id)
+        if mission is None:
+            raise ValueError(f"Mission `{agent.mission_id}` not found.")
+
+        assignment = AgentAssignment(
+            mission_id=mission.mission_id,
+            agent_id=agent.agent_id,
+            round_index=round_index,
+            title=title,
+            instruction=instruction,
+            focus_paths=list(focus_paths or ()),
+            acceptance_criteria=list(acceptance_criteria or ()),
+            dry_run=dry_run,
+        )
+        self.policy_engine.validate_assignment(mission, agent, assignment)
+
+        await self.app_store.save_assignment(assignment, status="running")
+        await self.app_store.update_agent_status(agent.agent_id, AgentStatus.RUNNING)
+
+        telemetry = (
+            await LocalWorkspaceScanner().scan_workspaces(mission.workspaces)
+            if mission.workspaces
+            else []
+        )
+        feedback = await self.prompt_runner.run_assignment(
+            mission=mission,
+            agent=agent,
+            assignment=assignment,
+            telemetry=telemetry,
+            demo_mode=self.demo,
+        )
+        await self.app_store.update_assignment_feedback(assignment.assignment_id, feedback)
+
+        next_status = (
+            AgentStatus.IDLE
+            if feedback.status == "completed"
+            else (AgentStatus.BLOCKED if feedback.status == "blocked" else AgentStatus.FAILED)
+        )
+        await self.app_store.update_agent_status(agent.agent_id, next_status)
+        return {
+            "assignment": assignment.model_dump(mode="json"),
+            "feedback": feedback.model_dump(mode="json"),
+            "agent_status": next_status.value,
+        }
+
+    async def get_pending_mission_approval(self, thread_id: str) -> dict[str, Any] | None:
+        await self.initialize()
+        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+            graph = build_mission_graph(
+                settings=self.settings,
+                checkpointer=checkpointer,
+                force_demo=self.demo,
+                artifacts_dir=self.artifacts_dir,
+                runner=self.prompt_runner,
+                policy=self.policy_engine,
+            )
+            snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
+        return self._extract_mission_interrupt(snapshot)
+
+    async def start_mission_run(
+        self,
+        *,
+        mission_id: str,
+        instruction: str = "",
+        thread_id: str | None = None,
+        dry_run: bool | None = None,
+        pending_spawns: list[AgentSpec] | None = None,
+    ) -> dict[str, Any]:
+        """Execute the v0.2 autonomous mission control-plane graph until convergence or HITL interrupt."""
+        await self.initialize()
+        mission = await self.app_store.get_mission(mission_id)
+        if mission is None:
+            raise ValueError(f"Mission `{mission_id}` not found.")
+
+        tid = thread_id or new_id("thread")
+        plan_id = new_id("plan")
+        effective_dry_run = self.demo if dry_run is None else dry_run
+
+        existing_agents = await self.app_store.list_agents(mission_id=mission_id)
+        agents_by_id = {a.agent_id: a for a in existing_agents}
+        queued_spawns: list[AgentSpec] = list(pending_spawns or ())
+        seen_ids = {sp.agent_id for sp in queued_spawns}
+        for agent in existing_agents:
+            if agent.status == AgentStatus.PROPOSED and agent.depth > 0 and agent.agent_id not in seen_ids:
+                queued_spawns.append(agent)
+                seen_ids.add(agent.agent_id)
+
+        await self.app_store.save_mission(mission, thread_id=tid, status="running")
+
+        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+            graph = build_mission_graph(
+                settings=self.settings,
+                checkpointer=checkpointer,
+                force_demo=self.demo,
+                artifacts_dir=self.artifacts_dir,
+                runner=self.prompt_runner,
+                policy=self.policy_engine,
+            )
+            config = {"configurable": {"thread_id": tid}}
+            initial_state: dict[str, Any] = {
+                "mission": mission,
+                "thread_id": tid,
+                "plan_id": plan_id,
+                "round_index": 1,
+                "demo_mode": self.demo,
+                "dry_run": effective_dry_run,
+                "instruction": instruction,
+                "agents_by_id": agents_by_id,
+                "pending_spawns": queued_spawns,
+            }
+            result = await graph.ainvoke(initial_state, config=config)
+            snapshot = await graph.aget_state(config)
+
+        return await self._persist_mission_graph_outcome(
+            mission=mission,
+            thread_id=tid,
+            plan_id=plan_id,
+            result=result,
+            snapshot=snapshot,
+        )
+
+    async def resume_mission_run(
+        self,
+        *,
+        thread_id: str,
+        decisions: list[ApprovalDecision] | dict[str, Any] | str,
+    ) -> dict[str, Any]:
+        """Resume a paused v0.2 mission HITL interrupt via Command(resume=...)."""
+        await self.initialize()
+        resume_payload: Any = (
+            decisions
+            if isinstance(decisions, (str, dict))
+            else {"decisions": [d.model_dump(mode="json") for d in decisions]}
+        )
+
+        if isinstance(decisions, list):
+            for dec in decisions:
+                await self.app_store.record_approval(thread_id, dec)
+
+        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+            graph = build_mission_graph(
+                settings=self.settings,
+                checkpointer=checkpointer,
+                force_demo=self.demo,
+                artifacts_dir=self.artifacts_dir,
+                runner=self.prompt_runner,
+                policy=self.policy_engine,
+            )
+            config = {"configurable": {"thread_id": thread_id}}
+            result = await graph.ainvoke(Command(resume=resume_payload), config=config)
+            snapshot = await graph.aget_state(config)
+
+        mission: MissionSpec = result["mission"]
+        plan_id = str(result.get("plan_id") or new_id("plan"))
+        return await self._persist_mission_graph_outcome(
+            mission=mission,
+            thread_id=thread_id,
+            plan_id=plan_id,
+            result=result,
+            snapshot=snapshot,
+        )
+
+    async def get_mission_report(
+        self,
+        mission_id: str,
+        *,
+        include_agent_feedbacks: bool = True,
+    ) -> dict[str, Any]:
+        """Return mission summary, agent org tree, round verdicts, blockers, and report artifacts."""
+        await self.initialize()
+        mission = await self.app_store.get_mission(mission_id)
+        if mission is None:
+            raise ValueError(f"Mission `{mission_id}` not found.")
+
+        agent_tree = await self.agent_manager.get_agent_tree(mission_id)
+        agents = await self.app_store.list_agents(mission_id=mission_id)
+        rounds = await self.app_store.list_mission_rounds(mission_id)
+        assignments = await self.app_store.list_assignments(mission_id=mission_id)
+
+        open_blockers: list[str] = []
+        if rounds and rounds[-1].remaining_gaps:
+            open_blockers.extend(rounds[-1].remaining_gaps)
+        for row in assignments:
+            fb = row.get("feedback")
+            if isinstance(fb, dict):
+                for blk in fb.get("blockers", []):
+                    if blk not in open_blockers:
+                        open_blockers.append(blk)
+
+        briefs_dir = self.artifacts_dir / "briefs"
+        artifact_paths: list[str] = []
+        markdown_report = ""
+        if briefs_dir.is_dir():
+            matched = sorted(
+                briefs_dir.glob(f"{mission_id}_*.md"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            artifact_paths = [str(p) for p in matched]
+            if matched:
+                markdown_report = matched[0].read_text(encoding="utf-8")
+
+        return {
+            "mission_id": mission.mission_id,
+            "mission": mission.model_dump(mode="json"),
+            "agents": [a.model_dump(mode="json") for a in agents],
+            "agent_tree": agent_tree,
+            "agent_count": len(agents),
+            "rounds": [r.model_dump(mode="json") for r in rounds],
+            "latest_verdict": rounds[-1].model_dump(mode="json") if rounds else None,
+            "open_blockers": open_blockers,
+            "assignments": assignments if include_agent_feedbacks else [],
+            "artifact_paths": artifact_paths,
+            "markdown_report": markdown_report,
+        }
+
+    async def _persist_mission_graph_outcome(
+        self,
+        *,
+        mission: MissionSpec,
+        thread_id: str,
+        plan_id: str,
+        result: dict[str, Any],
+        snapshot: Any,
+    ) -> dict[str, Any]:
+        for agent in (result.get("agents_by_id") or {}).values():
+            await self.app_store.save_agent(agent)
+
+        for asg in result.get("active_assignments") or []:
+            await self.app_store.save_assignment(asg, status="completed")
+
+        for fb in result.get("all_feedbacks") or []:
+            # Ensure assignment record exists before attaching feedback.
+            existing = await self.app_store.list_assignments(
+                mission_id=mission.mission_id,
+                agent_id=fb.agent_id,
+                round_index=fb.round_index,
+            )
+            if not any(r["assignment_id"] == fb.assignment_id for r in existing):
+                placeholder = AgentAssignment(
+                    assignment_id=fb.assignment_id,
+                    mission_id=mission.mission_id,
+                    agent_id=fb.agent_id,
+                    round_index=fb.round_index,
+                    title=f"Round {fb.round_index} task for {fb.agent_name}",
+                    instruction=mission.objective,
+                )
+                await self.app_store.save_assignment(placeholder, status=fb.status)
+            await self.app_store.update_assignment_feedback(fb.assignment_id, fb)
+
+        existing_rounds = await self.app_store.list_mission_rounds(mission.mission_id)
+        existing_round_keys = {(r.round_index, r.decision, r.summary) for r in existing_rounds}
+        verdicts: list[EvaluationVerdict] = list(result.get("verdicts") or [])
+        for verdict in verdicts:
+            key = (verdict.round_index, verdict.decision, verdict.summary)
+            if key not in existing_round_keys:
+                await self.app_store.save_mission_round(mission.mission_id, thread_id, verdict)
+                existing_round_keys.add(key)
+
+        for trace_item in result.get("node_trace") or []:
+            node, _, msg = trace_item.partition(":")
+            await self.app_store.log_run_event(thread_id, node.strip(), "node_complete", msg.strip())
+
+        pending = self._extract_mission_interrupt(snapshot)
+        if pending is not None:
+            await self.app_store.save_mission(mission, thread_id=thread_id, status="waiting_hitl")
+            return {
+                "status": "interrupted",
+                "mission_id": mission.mission_id,
+                "thread_id": thread_id,
+                "plan_id": plan_id,
+                "pending_approval": pending,
+                "verdicts": [v.model_dump(mode="json") for v in verdicts],
+                "node_trace": list(result.get("node_trace") or []),
+            }
+
+        plan: ExecutivePlan | None = result.get("executive_plan")
+        if plan is not None:
+            await self.app_store.save_plan(plan)
+        await self.app_store.save_mission(mission, thread_id=thread_id, status="completed")
+
+        return {
+            "status": "completed",
+            "mission_id": mission.mission_id,
+            "thread_id": thread_id,
+            "plan_id": plan_id,
+            "report_path": result.get("report_path", ""),
+            "plan": plan.model_dump(mode="json") if plan else None,
+            "verdicts": [v.model_dump(mode="json") for v in verdicts],
+            "feedbacks": [f.model_dump(mode="json") for f in result.get("all_feedbacks") or []],
+            "dispatch_results": [
+                r.model_dump(mode="json") for r in result.get("dispatch_results") or []
+            ],
+            "node_trace": list(result.get("node_trace") or []),
+        }

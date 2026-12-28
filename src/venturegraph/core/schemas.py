@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
@@ -229,6 +229,8 @@ class WorkOrder(BaseModel):
     acceptance_criteria: list[str] = Field(default_factory=list)
     status: WorkOrderStatus = WorkOrderStatus.DRAFT
     created_by_pack: str = ""
+    agent_id: str = ""
+    workspace_id: str = ""
 
 
 class ApprovalDecision(BaseModel):
@@ -279,3 +281,215 @@ class PendingApprovalPayload(BaseModel):
     prompt: str
     work_orders: list[WorkOrder]
     previews: dict[str, str] = Field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# v0.2 Generic Hierarchical Control-Plane Schemas
+# ---------------------------------------------------------------------------
+
+
+class AgentStatus(StrEnum):
+    PROPOSED = "proposed"
+    IDLE = "idle"
+    RUNNING = "running"
+    WAITING_HITL = "waiting_hitl"
+    BLOCKED = "blocked"
+    COMPLETED = "completed"
+    TERMINATED = "terminated"
+    FAILED = "failed"
+
+
+class ExecutionMode(StrEnum):
+    LANGGRAPH_PROMPT = "langgraph_prompt"
+    PACK_SUBGRAPH = "pack_subgraph"
+    WORKER_ADAPTER = "worker_adapter"
+
+
+class WorkspaceAccessMode(StrEnum):
+    READ_ONLY = "read_only"
+    READ_WRITE = "read_write"
+
+
+class WorkspaceMount(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("ws"))
+    name: str
+    root_path: str
+    repo_url: str | None = None
+    access_mode: WorkspaceAccessMode = WorkspaceAccessMode.READ_ONLY
+    allowed_globs: list[str] = Field(default_factory=lambda: ["**/*"])
+    denied_globs: list[str] = Field(
+        default_factory=lambda: [".env*", ".local/**", ".git/**", "**/*.pem", "**/*.key"]
+    )
+    description: str = ""
+
+
+class ExecutionBudget(BaseModel):
+    max_rounds: int = Field(default=3, ge=1, le=20)
+    max_spawned_agents: int = Field(default=8, ge=1, le=32)
+    max_tree_depth: int = Field(default=2, ge=1, le=4)
+    max_concurrent_agents: int = Field(default=4, ge=1, le=16)
+    default_task_timeout_seconds: int = Field(default=180, ge=10, le=1800)
+
+
+class AgentSpec(BaseModel):
+    agent_id: str = Field(default_factory=lambda: new_id("agt"))
+    mission_id: str = ""
+    parent_id: str | None = None
+    depth: int = Field(default=0, ge=0)
+    name: str
+    role: str
+    mission: str
+    system_prompt: str
+    output_contract: str = (
+        "Return concise structured findings, evidence paths, and actionable recommendations."
+    )
+
+    # Scoped permissions (strictly attenuated from parent)
+    workspace_ids: list[str] = Field(default_factory=list)
+    allowed_paths: list[str] = Field(default_factory=list)
+    allowed_adapters: list[AdapterType] = Field(
+        default_factory=lambda: [AdapterType.EXECPLAN_EXPORT]
+    )
+    allowed_local_tools: list[str] = Field(default_factory=list)
+    allowed_mcp_servers: list[str] = Field(default_factory=list)
+    risk_ceiling: RiskLevel = RiskLevel.READ_ONLY
+
+    # Execution behavior
+    execution_mode: ExecutionMode = ExecutionMode.LANGGRAPH_PROMPT
+    pack_id: str | None = None
+    model_tier: Literal["fast", "reasoning", "worker"] = "worker"
+    context_mode: Literal["isolated", "fork"] = "isolated"
+    timeout_seconds: int = Field(default=180, ge=10, le=1800)
+    max_retries: int = Field(default=1, ge=0, le=3)
+
+    # Lifecycle metadata
+    status: AgentStatus = AgentStatus.PROPOSED
+    created_by: str = "executive_orchestrator"
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)
+    termination_reason: str = ""
+
+
+class AgentAssignment(BaseModel):
+    assignment_id: str = Field(default_factory=lambda: new_id("asg"))
+    mission_id: str
+    agent_id: str
+    round_index: int = Field(default=1, ge=1)
+    title: str
+    instruction: str
+    focus_paths: list[str] = Field(default_factory=list)
+    acceptance_criteria: list[str] = Field(default_factory=list)
+    dry_run: bool = True
+
+
+class AgentFeedback(BaseModel):
+    assignment_id: str
+    agent_id: str
+    agent_name: str
+    round_index: int
+    status: Literal["completed", "blocked", "failed"]
+    summary: str
+    key_findings: list[str] = Field(default_factory=list)
+    evidence_paths: list[str] = Field(default_factory=list)
+    blockers: list[str] = Field(default_factory=list)
+    proposed_work_orders: list[WorkOrder] = Field(default_factory=list)
+    proposed_subagents: list[AgentSpec] = Field(default_factory=list)
+    needs_human_input: bool = False
+    human_question: str = ""
+    completed_at: str = Field(default_factory=utc_now_iso)
+
+
+class MissionSpec(BaseModel):
+    mission_id: str = Field(default_factory=lambda: new_id("msn"))
+    title: str
+    raw_prompt: str
+    executive_role: str = "Chief Engineering & Strategy Orchestrator"
+    objective: str
+    success_criteria: list[str] = Field(default_factory=list)
+    workspaces: list[WorkspaceMount] = Field(default_factory=list)
+    budget: ExecutionBudget = Field(default_factory=ExecutionBudget)
+    preset: str | None = None
+    policy_rules: list[str] = Field(default_factory=list)
+    adapters: AdaptersConfig = Field(default_factory=AdaptersConfig)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def from_portfolio(cls, portfolio: PortfolioConfig) -> MissionSpec:
+        """Convert a v0.1 solo-founder PortfolioConfig into a v0.2 MissionSpec."""
+        ns = portfolio.north_star
+        workspaces: list[WorkspaceMount] = []
+        seen_keys: set[tuple[str, str]] = set()
+        for track in portfolio.tracks:
+            for repo in track.repos:
+                root_path = repo.local_path or repo.name
+                key = (repo.name, root_path)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                repo_url: str | None = None
+                if repo.source == "github" and (repo.owner or portfolio.github.owner):
+                    owner = repo.owner or portfolio.github.owner
+                    repo_url = f"https://github.com/{owner}/{repo.name}"
+                workspaces.append(
+                    WorkspaceMount(
+                        name=repo.name,
+                        root_path=root_path,
+                        repo_url=repo_url,
+                        access_mode=WorkspaceAccessMode.READ_ONLY,
+                        description=repo.role or f"Track `{track.name}` ({track.pack}) repository",
+                    )
+                )
+
+        raw_prompt = (
+            f"Guide {portfolio.founder_name} from {ns.current_monthly_revenue:,.0f} to "
+            f"{ns.target_monthly_revenue:,.0f} {ns.currency}/month across "
+            f"{len(portfolio.tracks)} track(s) within {portfolio.weekly_hours_budget}h/week."
+        )
+        return cls(
+            title=f"{portfolio.founder_name} Portfolio Mission",
+            raw_prompt=raw_prompt,
+            executive_role="Solo-Founder Chief-of-Staff",
+            objective=(
+                f"Close the {ns.gap_monthly_revenue:,.0f} {ns.currency}/month revenue gap toward "
+                f"{ns.target_monthly_revenue:,.0f} {ns.currency}/month while honoring weekly time caps."
+            ),
+            success_criteria=[
+                f"Allocate <= {portfolio.weekly_hours_budget}h/week toward highest cashflow-proximity tracks.",
+                "Produce evidence-backed diagnoses and prioritized WorkOrders for active tracks.",
+                "Gate all external side effects behind explicit HITL approval and pack guardrails.",
+            ],
+            workspaces=workspaces,
+            preset="solo_founder",
+            policy_rules=[
+                "Read-only repository scanning and planning run autonomously.",
+                "All external side-effect WorkOrders require explicit HITL approval.",
+                "Quant research pack is strictly limited to research, backtesting, and paper trading.",
+            ],
+            adapters=portfolio.adapters.model_copy(deep=True),
+            metadata={
+                "founder_name": portfolio.founder_name,
+                "timezone": portfolio.timezone,
+                "weekly_hours_budget": portfolio.weekly_hours_budget,
+                "north_star": ns.model_dump(mode="json"),
+                "github": portfolio.github.model_dump(mode="json"),
+                "tracks": [t.model_dump(mode="json") for t in portfolio.tracks],
+            },
+        )
+
+
+class EvaluationVerdict(BaseModel):
+    round_index: int
+    decision: Literal[
+        "converge",
+        "iterate",
+        "spawn_and_iterate",
+        "escalate_hitl",
+        "abort_budget",
+    ]
+    summary: str
+    completed_criteria: list[str] = Field(default_factory=list)
+    remaining_gaps: list[str] = Field(default_factory=list)
+    next_assignments: list[AgentAssignment] = Field(default_factory=list)
+    spawn_requests: list[AgentSpec] = Field(default_factory=list)
+    terminate_agent_ids: list[str] = Field(default_factory=list)
+    work_orders_for_approval: list[WorkOrder] = Field(default_factory=list)

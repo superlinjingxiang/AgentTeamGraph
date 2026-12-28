@@ -1,1 +1,1 @@
-"""Quant & Financial R&D LangGraph Pack (research, spec auditing, and paper-validation only)."""
+"""Backward-compatible shim for Quant & Financial R&D LangGraph Pack."""

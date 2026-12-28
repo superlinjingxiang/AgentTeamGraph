@@ -1,11 +1,13 @@
-"""Registry of pluggable TrackPack implementations."""
+"""Registry of pluggable TrackPack implementations (re-exporting Solo Founder preset packs)."""
 
 from __future__ import annotations
 
 from venturegraph.packs.base import TrackPack
-from venturegraph.packs.content_media.graph import ContentMediaPack
-from venturegraph.packs.opportunity_discovery.graph import OpportunityDiscoveryPack
-from venturegraph.packs.quant_research.graph import QuantResearchPack
+from venturegraph.presets.solo_founder.packs.content_media.graph import ContentMediaPack
+from venturegraph.presets.solo_founder.packs.opportunity_discovery.graph import (
+    OpportunityDiscoveryPack,
+)
+from venturegraph.presets.solo_founder.packs.quant_research.graph import QuantResearchPack
 
 
 class PackRegistry:
@@ -33,3 +35,6 @@ class PackRegistry:
             }
             for p in self._packs.values()
         ]
+
+
+__all__ = ["PackRegistry"]

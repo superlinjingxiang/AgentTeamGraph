@@ -14,11 +14,16 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from venturegraph.agents.preset_loader import list_presets
 from venturegraph.core.config import RuntimeSettings, find_project_root
+from venturegraph.core.policy import PolicyViolation
 from venturegraph.core.schemas import (
+    AdapterType,
+    AgentStatus,
     ApprovalAction,
     ApprovalDecision,
     RevenueEntry,
+    RiskLevel,
     WorkOrderStatus,
 )
 from venturegraph.graph.runtime import VentureRuntime
@@ -43,6 +48,7 @@ class ResumeApprovalRequest(BaseModel):
         default=None, description="Optional shortcut: approve_all | reject_all"
     )
     decisions: list[ApprovalDecisionItem] = Field(default_factory=list)
+    spawn_decisions: list[ApprovalDecisionItem] = Field(default_factory=list)
 
 
 class RevenueCreateRequest(BaseModel):
@@ -55,6 +61,40 @@ class RevenueCreateRequest(BaseModel):
 
 class ChatMessageRequest(BaseModel):
     message: str
+
+
+class MissionCreateRequest(BaseModel):
+    prompt: str
+    workspace_paths: list[str] = Field(default_factory=list)
+    executive_role: str = ""
+    preset: str | None = None
+    max_rounds: int = Field(default=3, ge=1, le=20)
+
+
+class MissionRunRequest(BaseModel):
+    instruction: str = ""
+    dry_run: bool = True
+
+
+class AgentSpawnRequest(BaseModel):
+    mission_id: str
+    parent_id: str
+    name: str
+    role: str
+    system_prompt: str
+    mission: str = ""
+    workspace_ids: list[str] | None = None
+    allowed_paths: list[str] | None = None
+    allowed_adapters: list[AdapterType] | None = None
+    allowed_local_tools: list[str] | None = None
+    allowed_mcp_servers: list[str] | None = None
+    risk_ceiling: RiskLevel = RiskLevel.READ_ONLY
+    timeout_seconds: int = Field(default=180, ge=10, le=1800)
+
+
+class AgentTerminateRequest(BaseModel):
+    reason: str = "terminated by executive"
+    cascade: bool = True
 
 
 def create_app(
@@ -193,30 +233,82 @@ def create_app(
     @api.get("/api/approvals/{thread_id}")
     async def get_approval(thread_id: str) -> dict[str, Any]:
         pending = await runtime.get_pending_approval(thread_id)
-        if pending is None:
-            raise HTTPException(status_code=404, detail="No pending approval for this thread.")
-        return pending.model_dump(mode="json")
+        if pending is not None:
+            return pending.model_dump(mode="json")
+        mission_pending = await runtime.get_pending_mission_approval(thread_id)
+        if mission_pending is not None:
+            return mission_pending
+        raise HTTPException(status_code=404, detail="No pending approval for this thread.")
 
     @api.post("/api/approvals/{thread_id}/resume")
     async def resume_approval(thread_id: str, req: ResumeApprovalRequest) -> dict[str, Any]:
         pending = await runtime.get_pending_approval(thread_id)
-        if pending is None:
+        if pending is not None:
+            if req.mode in ("approve_all", "reject_all"):
+                return await runtime.resume_plan_run(thread_id=thread_id, decisions=req.mode)
+            if req.mode is not None:
+                raise HTTPException(
+                    status_code=400, detail="mode must be 'approve_all' or 'reject_all'."
+                )
+            decisions = [
+                ApprovalDecision(
+                    work_order_id=item.work_order_id,
+                    action=item.action,
+                    edited_payload=item.edited_payload,
+                    reviewer_note=item.reviewer_note,
+                )
+                for item in req.decisions
+            ]
+            try:
+                return await runtime.resume_plan_run(thread_id=thread_id, decisions=decisions)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        mission_pending = await runtime.get_pending_mission_approval(thread_id)
+        if mission_pending is None:
             raise HTTPException(status_code=404, detail="No paused HITL thread found to resume.")
 
+        mission_decisions: list[ApprovalDecision] | dict[str, Any] | str
         if req.mode in ("approve_all", "reject_all"):
-            return await runtime.resume_plan_run(thread_id=thread_id, decisions=req.mode)
-
-        decisions = [
-            ApprovalDecision(
-                work_order_id=item.work_order_id,
-                action=item.action,
-                edited_payload=item.edited_payload,
-                reviewer_note=item.reviewer_note,
+            mission_decisions = req.mode
+        elif req.mode is not None:
+            raise HTTPException(
+                status_code=400, detail="mode must be 'approve_all' or 'reject_all'."
             )
-            for item in req.decisions
-        ]
+        else:
+            wo_decisions = [
+                ApprovalDecision(
+                    work_order_id=item.work_order_id,
+                    action=item.action,
+                    edited_payload=item.edited_payload,
+                    reviewer_note=item.reviewer_note,
+                )
+                for item in req.decisions
+            ]
+            if req.spawn_decisions:
+                spawn_decs = [
+                    ApprovalDecision(
+                        work_order_id=item.work_order_id,
+                        action=item.action,
+                        edited_payload=item.edited_payload,
+                        reviewer_note=item.reviewer_note,
+                    )
+                    for item in req.spawn_decisions
+                ]
+                mission_decisions = {
+                    "decisions": [d.model_dump(mode="json") for d in wo_decisions],
+                    "spawn_decisions": [d.model_dump(mode="json") for d in spawn_decs],
+                }
+            else:
+                mission_decisions = wo_decisions
+
         try:
-            return await runtime.resume_plan_run(thread_id=thread_id, decisions=decisions)
+            return await runtime.resume_mission_run(
+                thread_id=thread_id,
+                decisions=mission_decisions,
+            )
+        except PolicyViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -258,6 +350,163 @@ def create_app(
             raise HTTPException(status_code=400, detail="Message cannot be empty.")
         reply = await runtime.war_room_chat(thread_id, req.message.strip())
         return reply
+
+    # ------------------------------------------------------------------
+    # v0.2 Generic Control-Plane REST Endpoints
+    # ------------------------------------------------------------------
+
+    @api.get("/api/missions")
+    async def list_missions(
+        status: str | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        missions = await runtime.app_store.list_missions(status=status, limit=limit)
+        return {
+            "count": len(missions),
+            "missions": [m.model_dump(mode="json") for m in missions],
+        }
+
+    @api.post("/api/missions")
+    async def create_mission(req: MissionCreateRequest) -> dict[str, Any]:
+        if not req.prompt.strip():
+            raise HTTPException(status_code=400, detail="Mission prompt cannot be empty.")
+        try:
+            return await runtime.init_mission(
+                prompt=req.prompt,
+                workspace_paths=req.workspace_paths,
+                executive_role=req.executive_role,
+                preset=req.preset.strip() if req.preset and req.preset.strip() else None,
+                max_rounds=req.max_rounds,
+            )
+        except PolicyViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (ValueError, FileNotFoundError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/missions/{mission_id}/run")
+    async def run_mission(
+        mission_id: str,
+        req: MissionRunRequest | None = None,
+    ) -> dict[str, Any]:
+        body = req or MissionRunRequest()
+        try:
+            return await runtime.start_mission_run(
+                mission_id=mission_id,
+                instruction=body.instruction,
+                dry_run=body.dry_run,
+            )
+        except PolicyViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (KeyError, LookupError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            code = 404 if "not found" in str(exc).lower() else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+    @api.get("/api/missions/{mission_id}/report")
+    async def get_mission_report(
+        mission_id: str,
+        include_agent_feedbacks: bool = True,
+    ) -> dict[str, Any]:
+        try:
+            return await runtime.get_mission_report(
+                mission_id,
+                include_agent_feedbacks=include_agent_feedbacks,
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @api.get("/api/missions/{mission_id}/rounds")
+    async def list_mission_rounds(mission_id: str, limit: int = 50) -> dict[str, Any]:
+        mission = await runtime.app_store.get_mission(mission_id)
+        if mission is None:
+            raise HTTPException(status_code=404, detail=f"Mission `{mission_id}` not found.")
+        rounds = await runtime.app_store.list_mission_rounds(mission_id, limit=limit)
+        return {
+            "mission_id": mission_id,
+            "count": len(rounds),
+            "rounds": [r.model_dump(mode="json") for r in rounds],
+        }
+
+    @api.get("/api/agents")
+    async def list_agents(
+        mission_id: str | None = None,
+        status: AgentStatus | None = None,
+        parent_id: str | None = None,
+    ) -> dict[str, Any]:
+        agents = await runtime.agent_manager.list_agents(
+            mission_id=mission_id,
+            status=status,
+            parent_id=parent_id,
+        )
+        tree = await runtime.agent_manager.get_agent_tree(mission_id) if mission_id else []
+        return {
+            "count": len(agents),
+            "agents": [a.model_dump(mode="json") for a in agents],
+            "tree": tree,
+        }
+
+    @api.post("/api/agents")
+    async def spawn_agent(req: AgentSpawnRequest) -> dict[str, Any]:
+        try:
+            spec, requires_hitl = await runtime.agent_manager.spawn_agent(
+                mission_id=req.mission_id,
+                parent_id=req.parent_id,
+                name=req.name,
+                role=req.role,
+                system_prompt=req.system_prompt,
+                workspace_ids=req.workspace_ids,
+                allowed_paths=req.allowed_paths,
+                allowed_adapters=req.allowed_adapters,
+                allowed_local_tools=req.allowed_local_tools,
+                allowed_mcp_servers=req.allowed_mcp_servers,
+                risk_ceiling=req.risk_ceiling,
+                mission=req.mission,
+                timeout_seconds=req.timeout_seconds,
+            )
+        except PolicyViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (KeyError, LookupError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            code = 404 if "not found" in str(exc).lower() else 400
+            raise HTTPException(status_code=code, detail=str(exc)) from exc
+
+        return {
+            "status": spec.status.value,
+            "requires_hitl": requires_hitl,
+            "agent": spec.model_dump(mode="json"),
+        }
+
+    @api.post("/api/agents/{agent_id}/terminate")
+    async def terminate_agent(
+        agent_id: str,
+        req: AgentTerminateRequest | None = None,
+    ) -> dict[str, Any]:
+        body = req or AgentTerminateRequest()
+        try:
+            terminated = await runtime.agent_manager.terminate_agent(
+                agent_id,
+                reason=body.reason,
+                cascade=body.cascade,
+            )
+        except (KeyError, LookupError, ValueError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        return {
+            "status": "terminated",
+            "terminated_count": len(terminated),
+            "terminated_agent_ids": [a.agent_id for a in terminated],
+            "terminated_agents": [a.model_dump(mode="json") for a in terminated],
+        }
+
+    @api.get("/api/presets")
+    async def get_presets() -> dict[str, Any]:
+        presets = list_presets()
+        return {
+            "count": len(presets),
+            "presets": presets,
+        }
 
     # Serve built Vite frontend if present
     dist_dir = (root_dir or find_project_root()) / "web" / "dist"
