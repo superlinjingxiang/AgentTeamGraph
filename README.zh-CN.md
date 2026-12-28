@@ -27,9 +27,19 @@ AgentTeamGraph 基于原生 **LangChain / LangGraph** 原语解决这些问题�
 - **运行时子 Agent 生命周期与 `PolicyEngine`**：`AgentManagerService` 支持运行时动态派生（spawn）、更新（update）、定向派单（assign）与级联终止（cascade-terminate）；`PolicyEngine` 强制执行工作区路径沙箱、符号链接/敏感点文件拦截与严格的权限单调衰减（`child <= parent`）。
 - **默认关闭的 HITL 安全闸门（`interrupt()` + `Command(resume=...)`）**：可写子 Agent 派生与所有外部副作用工单（创建 GitHub Issue、调用 CLI 编码 Agent、白名单本地工具、MCP 工具）均在 SQLite（`AsyncSqliteSaver`）中持久化挂起并展示预览，等待人类批准、编辑或驳回；未显式批准项默认 `REJECT`。
 - **双层混合执行架构**：顶层 LangGraph 节点负责推理、审计与工单编排；可插拔 Layer-2 **执行适配器**（`ExecPlanExport`、`GitHubIssue`、`CliAgent`、`LocalTool`、`MCP`）负责安全执行（禁用 `shell=True`）。
-- **零 API Key 宿主 Agent MCP 模式（17 个工具）**：通过 `FastMCP`（`atg mcp`）直接挂载到现有编码 Agent（Antigravity、Claude Code、Codex），提供 9 个 v0.2 `atg_*` 控制面工具并完整保留 8 个 Solo Founder 预设 `atg_portfolio_*` 工具，无需额外配置大模型 API Key。
-- **模型无关 + 零 Key 离线演示**：基于 LangChain `init_chat_model` 支持 `fast` / `reasoning` / `worker` 分级模型路由（OpenAI、DeepSeek、Anthropic、Gemini 及 OpenAI 兼容接口），并内置零 API Key 的确定性 `--demo` 离线演示。
+- **订阅优先、无需单独买 API（17 个 MCP 工具 + CLI 执行派单）**：通过 `FastMCP`（`atg mcp`）直接挂载到你已订阅的 **Antigravity**、**Codex** 或 **Claude Code** 中（提供 9 个 v0.2 `atg_*` 控制面工具 + 8 个 `atg_portfolio_*` 预设工具），由宿主订阅模型充当 L0 顶层大脑；同时通过 `CliAgentAdapter` 将批准后的工单派发给本机已登录的 `codex` / `claude` CLI 落地执行——**不必额外掏按 Token 计费的 API 账单**。
+- **模型无关 + 零 Key 离线演示**：当脱离宿主客户端独立运行（例如直接由 Python 进程跑实时 `atg mission run` 或独立拉起 `ExecutionMode.DEEP_AGENT`）时，基于 LangChain `init_chat_model` 支持 OpenAI、DeepSeek、Anthropic、Gemini 及本地/OpenAI 兼容端点；同时也内置零 API Key 的确定性 `--demo` 离线演示。
 - **严格的开源/隐私隔离**：个人工程路径、配置、SQLite 状态与凭证严格留在 gitignored 的 `.local/` 目录（由 `tests/test_privacy_guard.py` 强制守护）。
+
+### 支持直接复用 Codex / Antigravity / Claude Code 订阅（不强制依赖 API）
+
+很多开源多智能体框架一上来就要求配高昂的按量 API Key；AgentTeamGraph 将运行方式清晰划分为三档，**日常研发可以直接复用你已有的订阅额度**：
+
+| 运行模式 | 是否需要额外 LLM API Key | 工作方式与适用场景 |
+| --- | --- | --- |
+| **订阅宿主模式（`atg mcp` + `CliAgentAdapter`）** | **不需要（直接复用 Antigravity / Codex / Claude Code 订阅）** | 宿主机已订阅 Agent 通过 17 个 MCP 工具驱动 AgentTeamGraph 的 LangGraph 状态、路径沙箱、Agent 组织树与 HITL 审批；批准后的编码工单可直接交给本机已登录的 `codex` / `claude` CLI 执行。 |
+| **离线确定性演示（`atg demo` / `--demo`）** | **不需要** | 零凭证 10 秒体验完整 LangGraph 闭环、权限衰减校验与审批流。 |
+| **独立 Python / Deep Agents 模式（实时 `atg mission run` / `ExecutionMode.DEEP_AGENT`）** | **需要（API Key 或本地 Ollama / OpenAI 兼容端点）** | 适合脱离宿主客户端的 CI、定时任务，或由 Python 进程直接拉起 `create_deep_agent` L1 团队主管与 L2 动态组员。 |
 
 ---
 

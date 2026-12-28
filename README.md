@@ -27,9 +27,19 @@ AgentTeamGraph addresses this with native **LangChain / LangGraph** primitives:
 - **Runtime Sub-Agent Lifecycle & `PolicyEngine`**: `AgentManagerService` supports dynamic `spawn`, `update`, `assign`, and `cascade-terminate` while `PolicyEngine` enforces local workspace path containment, symlink/dotfile blocking, and strict monotonic permission attenuation (`child <= parent`).
 - **Fail-Closed Human-in-the-Loop Safety (`interrupt()` + `Command(resume=...)`)**: Write-capable sub-agent spawns and external WorkOrders (GitHub Issues, CLI coding agents, allow-listed local tools, MCP tools) pause durably in SQLite (`AsyncSqliteSaver`) with side-effect previews until approved, edited, or rejected — defaulting omitted items to `REJECT`.
 - **Dual-Layer Hybrid Execution**: Top-level LangGraph nodes reason, audit, and author structured work orders; pluggable Layer-2 **Worker Adapters** (`ExecPlanExport`, `GitHubIssue`, `CliAgent`, `LocalTool`, `MCP`) execute cleanly without `shell=True`.
-- **Zero-API-Key Host-Agent MCP Mode (17 Tools)**: Expose AgentTeamGraph directly via `FastMCP` (`atg mcp`) — featuring 9 v0.2 `atg_*` control-plane tools alongside 8 preserved Solo-Founder `atg_portfolio_*` tools — so your existing coding agent (Antigravity, Claude Code, Codex) acts as the live executive brain with zero extra LLM API keys.
-- **Model-Agnostic + Offline Demo**: Supports OpenAI, DeepSeek, Anthropic, Gemini, and OpenAI-compatible endpoints via LangChain `init_chat_model` tiered routing (`fast` / `reasoning` / `worker`), plus a deterministic `--demo` mode requiring zero API keys.
+- **Subscription-First, Zero-API-Key Mode (17 MCP Tools + CLI Worker Dispatch)**: Connect `atg mcp` directly to your existing **Antigravity**, **Codex**, or **Claude Code** subscription (9 v0.2 `atg_*` control-plane tools + 8 preserved `atg_portfolio_*` tools) so your subscribed host agent acts as the live executive brain, and use `CliAgentAdapter` to dispatch approved work orders to locally signed-in `codex` / `claude` CLIs — **no separate pay-per-token API key required**.
+- **Model-Agnostic + Offline Demo**: When running standalone outside a host agent (e.g., direct `atg mission run` without `--demo` or standalone `ExecutionMode.DEEP_AGENT`), supports OpenAI, DeepSeek, Anthropic, Gemini, and local/OpenAI-compatible endpoints via LangChain `init_chat_model` tiered routing (`fast` / `reasoning` / `worker`), plus a deterministic `--demo` mode requiring zero API keys.
 - **Strict Open-Source / Private Separation**: Personal project paths, portfolios, SQLite state, and tokens remain strictly inside gitignored `.local/` (enforced by `tests/test_privacy_guard.py`).
+
+### Works with Your Existing Subscriptions (Not API-Only)
+
+Unlike multi-agent frameworks that force you to buy and burn separate pay-per-token LLM API keys before you can do real work, AgentTeamGraph supports **three clear runtime tiers**:
+
+| Runtime Mode | Extra LLM API Key Needed? | How It Works |
+| --- | --- | --- |
+| **Subscription Host Mode (`atg mcp` + `CliAgentAdapter`)** | **No — reuses your Antigravity / Codex / Claude Code subscription** | Your subscribed coding agent drives AgentTeamGraph's LangGraph state, `PolicyEngine`, SQLite org tree, and HITL approvals via 17 MCP tools, and dispatches approved work orders to your locally authenticated `codex` / `claude` CLI. |
+| **Offline Deterministic Demo (`atg demo` / `--demo`)** | **No** | Runs the full LangGraph control-plane loop, path sandboxing, and HITL flow offline with zero credentials. |
+| **Standalone Python / Deep Agents Mode (live `atg mission run` / `ExecutionMode.DEEP_AGENT`)** | **Yes (API key or local Ollama / OpenAI-compatible endpoint)** | Used when running headless in CI, background jobs, or launching standalone `create_deep_agent` L1 Team Leads directly from Python without a host coding agent. |
 
 ---
 
