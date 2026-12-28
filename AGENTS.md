@@ -5,10 +5,10 @@ This repository is an open-source **LangGraph** hierarchical multi-agent executi
 ## Key Paths
 
 - `src/agentteamgraph/core/`: Pydantic domain schemas, runtime config (`ATG_*` env vars), tiered `ModelRouter`, `PolicyEngine`, `prompt_compiler`.
-- `src/agentteamgraph/agents/`: Dynamic sub-agent lifecycle manager (`AgentManagerService`), `PromptSubAgentRunner`, declarative `preset_loader`.
+- `src/agentteamgraph/agents/`: Dynamic sub-agent lifecycle manager (`AgentManagerService`), `PromptSubAgentRunner`, `DeepAgentTeamLeadRunner` (`deep_runner.py`), declarative `preset_loader`.
 - `src/agentteamgraph/storage/app_store.py`: App-level SQLite domain store (never read UI chat/history from LangGraph checkpoint blobs).
 - `src/agentteamgraph/scanners/`: `LocalWorkspaceScanner`, GitHub API / `gh` CLI scanner, and `TASKS.md` spec parser.
-- `src/agentteamgraph/presets/`: Declarative presets (`software_delivery`, `research_team`, `solo_founder`).
+- `src/agentteamgraph/presets/`: Declarative presets (`deep_engineering_team`, `software_delivery`, `research_team`, `solo_founder`).
 - `src/agentteamgraph/packs/`: Pluggable LangGraph Track Pack subgraphs (`content_media`, `quant_research`, `opportunity_discovery`) re-exported from `presets/solo_founder`.
 - `src/agentteamgraph/adapters/`: Layer-2 worker dispatch adapters (`execplan_export`, `github_issue`, `cli_agent`, `local_tool`, `mcp_bridge`).
 - `src/agentteamgraph/graph/`: Autonomous mission control-plane `StateGraph` (`orchestrator_graph.py`), solo-founder `ceo_graph.py` with `Send()` fan-out + `interrupt()` HITL, and `AgentTeamRuntime` (`runtime.py`).
@@ -16,11 +16,27 @@ This repository is an open-source **LangGraph** hierarchical multi-agent executi
 - `src/agentteamgraph/cli/main.py` & `src/agentteamgraph/server/app.py`: Typer CLI (`atg`) and FastAPI backend.
 - `web/`: Vite + React + TypeScript + Tailwind Command Center UI.
 
-## Mandatory Quality & Safety Checks
+## Technical Planning & Reuse-First Policy
 
-Before finishing any change:
+When doing technical planning, architecture design, or adding new capabilities:
+
+1. **Reference Existing Technologies First**: Always research mature open-source solutions and upstream ecosystem primitives (e.g., LangGraph, Deep Agents, LangChain middleware, FastMCP, Pydantic) before designing a custom component — do not reinvent the wheel.
+2. **Verify Adoptability Before Rejecting**: Explicitly check whether a candidate open-source package can be integrated cleanly:
+   - **License compatibility** with this project's MIT License (prefer MIT / Apache-2.0 / BSD; avoid incompatible copyleft in core dependencies).
+   - **Version & runtime compatibility** (Python 3.11+, dependency footprint, optional extra support when heavy).
+   - **Security & governance fit** (must respect `PolicyEngine` path sandboxing and HITL boundaries).
+3. **Build Custom Only When Necessary**: Implement custom code only when existing open-source solutions cannot be legally/technically integrated or cannot solve the core problem/security requirement, and briefly document why existing options were insufficient.
+
+## Commit & Upload Standards
+
+### 1. Commit Message Format
+Every commit message **must** follow `[module] description` (e.g., `[deep_runner] add Deep Agents L1 Team Lead backend`, `[policy] harden workspace path containment`, `[docs] update AGENTS.md commit rules`).
+
+### 2. Mandatory Pre-Commit Checks
+Before every `git commit` or `git push`:
 
 1. `uv run ruff check src tests`
-2. `uv run mypy src`
-3. `uv run pytest -v` (must pass `test_quant_guardrail.py` and `test_privacy_guard.py`)
-4. Never commit anything inside `.local/` or hardcode private repository names/tokens.
+2. `uv run ruff format --check src tests`
+3. `uv run mypy src`
+4. `uv run pytest -v` (must pass `test_policy_attenuation.py`, `test_quant_guardrail.py`, and `test_privacy_guard.py`)
+5. Inspect `git status -sb` — never commit anything inside `.local/`, build artifacts, or hardcoded private repository names/tokens.
