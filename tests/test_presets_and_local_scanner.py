@@ -10,19 +10,19 @@ from pathlib import Path
 
 import pytest
 
-from venturegraph.core.schemas import (
+from agentteamgraph.core.schemas import (
     AdapterType,
     RepoTelemetry,
     RiskLevel,
     TrackConfig,
     WorkOrder,
 )
-from venturegraph.packs.base import TrackPack, TrackPackState
-from venturegraph.packs.content_media import graph as legacy_content_graph
-from venturegraph.packs.opportunity_discovery import graph as legacy_discovery_graph
-from venturegraph.packs.quant_research import graph as legacy_quant_graph
-from venturegraph.packs.registry import PackRegistry
-from venturegraph.presets import (
+from agentteamgraph.packs.base import TrackPack, TrackPackState
+from agentteamgraph.packs.content_media import graph as legacy_content_graph
+from agentteamgraph.packs.opportunity_discovery import graph as legacy_discovery_graph
+from agentteamgraph.packs.quant_research import graph as legacy_quant_graph
+from agentteamgraph.packs.registry import PackRegistry
+from agentteamgraph.presets import (
     BUILTIN_PRESET_IDS,
     PresetDefinition,
     get_preset_path,
@@ -30,21 +30,21 @@ from venturegraph.presets import (
     load_all_presets,
     load_preset,
 )
-from venturegraph.presets.solo_founder import (
+from agentteamgraph.presets.solo_founder import (
     FORBIDDEN_LIVE_TRADING_PATTERNS,
     QuantSafetyViolation,
     enforce_quant_safety_guardrail,
 )
-from venturegraph.presets.solo_founder.packs.content_media import (
+from agentteamgraph.presets.solo_founder.packs.content_media import (
     graph as preset_content_graph,
 )
-from venturegraph.presets.solo_founder.packs.opportunity_discovery import (
+from agentteamgraph.presets.solo_founder.packs.opportunity_discovery import (
     graph as preset_discovery_graph,
 )
-from venturegraph.presets.solo_founder.packs.quant_research import (
+from agentteamgraph.presets.solo_founder.packs.quant_research import (
     graph as preset_quant_graph,
 )
-from venturegraph.scanners.local_scanner import LocalWorkspaceScanner
+from agentteamgraph.scanners.local_scanner import LocalWorkspaceScanner
 
 
 @dataclass
@@ -148,9 +148,9 @@ def test_packs_backward_compatible_shims_match_presets_identically() -> None:
     assert legacy_discovery_graph.graph is preset_discovery_graph.graph
 
     # Direct `from ...graph import graph` must yield the compiled LangGraph instance
-    from venturegraph.packs.content_media.graph import graph as compiled_content_graph
-    from venturegraph.packs.opportunity_discovery.graph import graph as compiled_discovery_graph
-    from venturegraph.packs.quant_research.graph import graph as compiled_quant_graph
+    from agentteamgraph.packs.content_media.graph import graph as compiled_content_graph
+    from agentteamgraph.packs.opportunity_discovery.graph import graph as compiled_discovery_graph
+    from agentteamgraph.packs.quant_research.graph import graph as compiled_quant_graph
 
     assert compiled_content_graph is preset_content_graph.graph
     assert compiled_quant_graph is preset_quant_graph.graph
@@ -281,9 +281,12 @@ def test_local_scanner_preserves_legitimate_env_and_local_named_files(tmp_path: 
     assert "env_loader.py" in telemetry.top_level_files
     assert "local" in telemetry.top_level_files
     assert "git" in telemetry.top_level_files
-    assert scanner._safe_read_text(
-        project.resolve(strict=False), "subdir/.secret", extra_denied_globs=[".secret*"]
-    ) == ""
+    assert (
+        scanner._safe_read_text(
+            project.resolve(strict=False), "subdir/.secret", extra_denied_globs=[".secret*"]
+        )
+        == ""
+    )
 
 
 def test_local_scanner_blocks_traversal_and_symlink_to_denied_or_outside(
@@ -368,8 +371,12 @@ def test_local_scanner_scans_project_and_excludes_secrets(tmp_path: Path) -> Non
         "# Sample Service\n\nModular local analytics service with automated tests.\n",
         encoding="utf-8",
     )
-    (project / "AGENTS.md").write_text("# Agent Contract\nFollow spec strictly.\n", encoding="utf-8")
-    (project / "PLANS.md").write_text("# Execution Plan\nDeliver milestone 1 safely.\n", encoding="utf-8")
+    (project / "AGENTS.md").write_text(
+        "# Agent Contract\nFollow spec strictly.\n", encoding="utf-8"
+    )
+    (project / "PLANS.md").write_text(
+        "# Execution Plan\nDeliver milestone 1 safely.\n", encoding="utf-8"
+    )
     (project / "TASKS.md").write_text(
         """# Backlog
 ### [x] TASK-001——Bootstrap project
@@ -389,7 +396,9 @@ def test_local_scanner_scans_project_and_excludes_secrets(tmp_path: Path) -> Non
 
     tests_dir = project / "tests"
     tests_dir.mkdir()
-    (tests_dir / "test_main.py").write_text("def test_ok() -> None:\n    assert True\n", encoding="utf-8")
+    (tests_dir / "test_main.py").write_text(
+        "def test_ok() -> None:\n    assert True\n", encoding="utf-8"
+    )
 
     workflows = project / ".github" / "workflows"
     workflows.mkdir(parents=True)
@@ -435,7 +444,15 @@ def test_local_scanner_scans_project_and_excludes_secrets(tmp_path: Path) -> Non
     assert telemetry.description == "Modular local analytics service with automated tests."
 
     # Verify denied entries never leak into top_level_files
-    for forbidden in (".env", ".env.local", ".local", "node_modules", ".venv", "tls.pem", "signing.key"):
+    for forbidden in (
+        ".env",
+        ".env.local",
+        ".local",
+        "node_modules",
+        ".venv",
+        "tls.pem",
+        "signing.key",
+    ):
         assert forbidden not in telemetry.top_level_files
     assert ".github" in telemetry.top_level_files
     assert "README.md" in telemetry.top_level_files

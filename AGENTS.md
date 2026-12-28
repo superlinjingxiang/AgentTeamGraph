@@ -1,17 +1,20 @@
-# VentureGraph — Agent Instructions
+# AgentTeamGraph — Agent Instructions
 
-This repository is an open-source **LangGraph** multi-agent orchestration platform (`venturegraph`).
+This repository is an open-source **LangGraph** hierarchical multi-agent executive control plane (`agentteamgraph`).
 
 ## Key Paths
 
-- `src/venturegraph/core/`: Pydantic domain schemas, runtime config, tiered `ModelRouter`.
-- `src/venturegraph/storage/app_store.py`: App-level SQLite domain store (never read UI chat/history from LangGraph checkpoint blobs).
-- `src/venturegraph/scanners/`: GitHub API / `gh` CLI / local repo scanner and `TASKS.md` spec parser.
-- `src/venturegraph/packs/`: Pluggable LangGraph Track Pack subgraphs (`content_media`, `quant_research`, `opportunity_discovery`).
-- `src/venturegraph/adapters/`: Layer-2 worker dispatch adapters (`execplan_export`, `github_issue`, `cli_agent`, `local_tool`, `mcp_bridge`).
-- `src/venturegraph/graph/`: Main CEO `StateGraph` (`ceo_graph.py`) with `Send()` fan-out + `interrupt()` HITL and `VentureRuntime` (`runtime.py`).
-- `src/venturegraph/cli/main.py` & `src/venturegraph/server/app.py`: Typer CLI (`vg`) and FastAPI backend.
-- `web/`: Vite + React + TypeScript + Tailwind CEO Command Center UI.
+- `src/agentteamgraph/core/`: Pydantic domain schemas, runtime config (`ATG_*` env vars), tiered `ModelRouter`, `PolicyEngine`, `prompt_compiler`.
+- `src/agentteamgraph/agents/`: Dynamic sub-agent lifecycle manager (`AgentManagerService`), `PromptSubAgentRunner`, declarative `preset_loader`.
+- `src/agentteamgraph/storage/app_store.py`: App-level SQLite domain store (never read UI chat/history from LangGraph checkpoint blobs).
+- `src/agentteamgraph/scanners/`: `LocalWorkspaceScanner`, GitHub API / `gh` CLI scanner, and `TASKS.md` spec parser.
+- `src/agentteamgraph/presets/`: Declarative presets (`software_delivery`, `research_team`, `solo_founder`).
+- `src/agentteamgraph/packs/`: Pluggable LangGraph Track Pack subgraphs (`content_media`, `quant_research`, `opportunity_discovery`) re-exported from `presets/solo_founder`.
+- `src/agentteamgraph/adapters/`: Layer-2 worker dispatch adapters (`execplan_export`, `github_issue`, `cli_agent`, `local_tool`, `mcp_bridge`).
+- `src/agentteamgraph/graph/`: Autonomous mission control-plane `StateGraph` (`orchestrator_graph.py`), solo-founder `ceo_graph.py` with `Send()` fan-out + `interrupt()` HITL, and `AgentTeamRuntime` (`runtime.py`).
+- `src/agentteamgraph/mcp_server/server.py`: Zero-API-key FastMCP server (`atg mcp`) exposing 9 `atg_*` control-plane tools and 8 `atg_portfolio_*` solo-founder tools.
+- `src/agentteamgraph/cli/main.py` & `src/agentteamgraph/server/app.py`: Typer CLI (`atg`) and FastAPI backend.
+- `web/`: Vite + React + TypeScript + Tailwind Command Center UI.
 
 ## Mandatory Quality & Safety Checks
 

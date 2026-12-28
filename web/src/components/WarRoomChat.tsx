@@ -47,7 +47,7 @@ export function WarRoomChat({ threadId, runEvents }: Props) {
         <div className="flex-1 space-y-3 overflow-y-auto p-5">
           {messages.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
-              Ask the VentureGraph CEO about weekly hour allocation, which repo gets closest to 30k/mo, or Track 3 ideas.
+              Ask the AgentTeamGraph CEO about weekly hour allocation, which repo gets closest to 30k/mo, or Track 3 ideas.
             </div>
           ) : (
             messages.map((m) => (

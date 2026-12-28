@@ -1,4 +1,4 @@
-name: VentureGraph CI
+name: AgentTeamGraph CI
 
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
       - run: uv run ruff format --check src tests
       - run: uv run mypy src
       - run: uv run pytest -v
-      - run: uv run vg demo --auto-approve
+      - run: uv run atg demo --auto-approve
 
   web-build:
     runs-on: ubuntu-latest

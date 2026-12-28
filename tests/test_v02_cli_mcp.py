@@ -1,4 +1,4 @@
-"""Tests for v0.2 CLI (`vg mission`, `vg agent`), 9 `vg_*` MCP tools, REST API, and adapter workspace policy."""
+"""Tests for v0.2 CLI (`atg mission`, `atg agent`), 9 `atg_*` MCP tools, REST API, and adapter workspace policy."""
 
 from __future__ import annotations
 
@@ -11,41 +11,41 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from venturegraph.adapters.execplan_export import ExecPlanExportAdapter
-from venturegraph.cli.main import app as cli_app
-from venturegraph.core.config import RuntimeSettings, load_portfolio_config
-from venturegraph.core.policy import PolicyEngine
-from venturegraph.core.schemas import (
+from agentteamgraph.adapters.execplan_export import ExecPlanExportAdapter
+from agentteamgraph.cli.main import app as cli_app
+from agentteamgraph.core.config import RuntimeSettings, load_portfolio_config
+from agentteamgraph.core.policy import PolicyEngine
+from agentteamgraph.core.schemas import (
     AdapterType,
     MissionSpec,
     WorkOrder,
     WorkspaceAccessMode,
     WorkspaceMount,
 )
-from venturegraph.mcp_server.server import create_mcp_server
-from venturegraph.server.app import create_app
+from agentteamgraph.mcp_server.server import create_mcp_server
+from agentteamgraph.server.app import create_app
 
 LEGACY_MCP_TOOLS: set[str] = {
-    "venturegraph_overview",
-    "venturegraph_scan_portfolio",
-    "venturegraph_run_ceo_graph",
-    "venturegraph_resume_approval",
-    "venturegraph_save_executive_plan",
-    "venturegraph_dispatch_work_order",
-    "venturegraph_log_revenue",
-    "venturegraph_list_packs",
+    "atg_portfolio_overview",
+    "atg_portfolio_scan",
+    "atg_portfolio_run_ceo_graph",
+    "atg_portfolio_resume_approval",
+    "atg_portfolio_save_plan",
+    "atg_portfolio_dispatch_work_order",
+    "atg_portfolio_log_revenue",
+    "atg_portfolio_list_packs",
 }
 
 V02_MCP_TOOLS: set[str] = {
-    "vg_init_mission",
-    "vg_spawn_agent",
-    "vg_list_agents",
-    "vg_update_agent",
-    "vg_terminate_agent",
-    "vg_assign_task",
-    "vg_run_mission",
-    "vg_resume_approval",
-    "vg_get_mission_report",
+    "atg_init_mission",
+    "atg_spawn_agent",
+    "atg_list_agents",
+    "atg_update_agent",
+    "atg_terminate_agent",
+    "atg_assign_task",
+    "atg_run_mission",
+    "atg_resume_approval",
+    "atg_get_mission_report",
 }
 
 
@@ -53,12 +53,16 @@ def _create_sample_workspace(base: Path, name: str = "demo_project") -> Path:
     ws = base / name
     (ws / "src").mkdir(parents=True, exist_ok=True)
     (ws / "tests").mkdir(parents=True, exist_ok=True)
-    (ws / "README.md").write_text("# Demo Project\n\nService architecture overview.\n", encoding="utf-8")
+    (ws / "README.md").write_text(
+        "# Demo Project\n\nService architecture overview.\n", encoding="utf-8"
+    )
     (ws / "TASKS.md").write_text(
         "- [x] TASK-001 Bootstrap repo\n- [ ] TASK-002 Harden release checks\n",
         encoding="utf-8",
     )
-    (ws / "src" / "service.py").write_text("def health() -> str:\n    return 'ok'\n", encoding="utf-8")
+    (ws / "src" / "service.py").write_text(
+        "def health() -> str:\n    return 'ok'\n", encoding="utf-8"
+    )
     (ws / "tests" / "test_service.py").write_text(
         "def test_ok() -> None:\n    assert True\n", encoding="utf-8"
     )
@@ -74,8 +78,8 @@ def _prepare_demo_root(tmp_path: Path) -> RuntimeSettings:
         encoding="utf-8",
     )
     return RuntimeSettings(
-        venture_mode="demo",
-        venture_data_dir=str(tmp_path / ".local"),
+        atg_mode="demo",
+        atg_data_dir=str(tmp_path / ".local"),
     )
 
 
@@ -183,7 +187,7 @@ def test_adapter_validate_workspace_paths(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 2. MCP Server: All 9 v0.2 `vg_*` Tools + All 8 Legacy `venturegraph_*` Tools
+# 2. MCP Server: All 9 v0.2 `atg_*` Tools + All 8 Solo-Founder `atg_portfolio_*` Tools
 # ---------------------------------------------------------------------------
 
 
@@ -204,10 +208,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     ws_two = _create_sample_workspace(tmp_path, "service_beta")
     server = create_mcp_server(root_dir=tmp_path, demo=True, settings=settings)
 
-    # 1. vg_init_mission with newline/comma-separated workspace_paths_json
+    # 1. atg_init_mission with newline/comma-separated workspace_paths_json
     init_res = await _call_tool_json(
         server,
-        "vg_init_mission",
+        "atg_init_mission",
         {
             "prompt": "Audit architecture, tests, and release readiness across services.",
             "workspace_paths_json": f"{ws_one}\n{ws_two}",
@@ -225,7 +229,7 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     # Also verify JSON-list workspace_paths_json parsing
     init_json_res = await _call_tool_json(
         server,
-        "vg_init_mission",
+        "atg_init_mission",
         {
             "prompt": "Single workspace JSON list check.",
             "workspace_paths_json": json.dumps([str(ws_one)]),
@@ -235,16 +239,16 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     assert "error" not in init_json_res
     assert len(init_json_res["mission"]["workspaces"]) == 1
 
-    # 2. vg_list_agents returns root + preset agents and org tree
-    listed = await _call_tool_json(server, "vg_list_agents", {"mission_id": mission_id})
+    # 2. atg_list_agents returns root + preset agents and org tree
+    listed = await _call_tool_json(server, "atg_list_agents", {"mission_id": mission_id})
     assert listed["count"] >= 1
     assert any(a["agent_id"] == root_agent_id for a in listed["agents"])
     assert isinstance(listed["tree"], list)
 
-    # 3. vg_spawn_agent: read-only activates immediately; write_low awaits HITL; write_high rejected
+    # 3. atg_spawn_agent: read-only activates immediately; write_low awaits HITL; write_high rejected
     ro_spawn = await _call_tool_json(
         server,
-        "vg_spawn_agent",
+        "atg_spawn_agent",
         {
             "mission_id": mission_id,
             "parent_id": root_agent_id,
@@ -263,7 +267,7 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
 
     write_spawn = await _call_tool_json(
         server,
-        "vg_spawn_agent",
+        "atg_spawn_agent",
         {
             "mission_id": mission_id,
             "parent_id": root_agent_id,
@@ -279,7 +283,7 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
 
     escalated = await _call_tool_json(
         server,
-        "vg_spawn_agent",
+        "atg_spawn_agent",
         {
             "mission_id": mission_id,
             "parent_id": root_agent_id,
@@ -292,10 +296,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     )
     assert escalated.get("error_type") == "policy_violation"
 
-    # 4. vg_update_agent modifies prompt and timeout safely
+    # 4. atg_update_agent modifies prompt and timeout safely
     updated = await _call_tool_json(
         server,
-        "vg_update_agent",
+        "atg_update_agent",
         {
             "agent_id": ro_agent_id,
             "system_prompt": "Inspect service code and verify test coverage.",
@@ -305,10 +309,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     assert updated["status"] == "updated"
     assert updated["agent"]["timeout_seconds"] == 120
 
-    # 5. vg_assign_task dispatches assignment and returns structured feedback
+    # 5. atg_assign_task dispatches assignment and returns structured feedback
     assigned = await _call_tool_json(
         server,
-        "vg_assign_task",
+        "atg_assign_task",
         {
             "agent_id": ro_agent_id,
             "title": "Audit src/service.py",
@@ -322,10 +326,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     assert feedback["agent_id"] == ro_agent_id
     assert feedback["status"] in ("completed", "blocked", "failed")
 
-    # 6. vg_terminate_agent cascades termination to descendants while agents are active
+    # 6. atg_terminate_agent cascades termination to descendants while agents are active
     grandchild = await _call_tool_json(
         server,
-        "vg_spawn_agent",
+        "atg_spawn_agent",
         {
             "mission_id": mission_id,
             "parent_id": ro_agent_id,
@@ -342,7 +346,7 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
 
     term_res = await _call_tool_json(
         server,
-        "vg_terminate_agent",
+        "atg_terminate_agent",
         {
             "agent_id": ro_agent_id,
             "reason": "audit complete",
@@ -353,10 +357,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     assert term_res["terminated_count"] == 2
     assert set(term_res["terminated_agent_ids"]) == {ro_agent_id, grandchild_id}
 
-    # 7. vg_run_mission pauses at HITL for proposed write-capable agent, then vg_resume_approval completes it
+    # 7. atg_run_mission pauses at HITL for proposed write-capable agent, then atg_resume_approval completes it
     run_res = await _call_tool_json(
         server,
-        "vg_run_mission",
+        "atg_run_mission",
         {
             "mission_id": mission_id,
             "instruction": "Complete full audit and synthesize report.",
@@ -367,7 +371,7 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
 
     resumed = await _call_tool_json(
         server,
-        "vg_resume_approval",
+        "atg_resume_approval",
         {
             "thread_id": run_res["thread_id"],
             "action": "approve_all",
@@ -375,10 +379,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     )
     assert resumed["status"] in ("completed", "interrupted")
 
-    # Exercise vg_resume_approval validation on invalid action / nonexistent thread
+    # Exercise atg_resume_approval validation on invalid action / nonexistent thread
     bad_action = await _call_tool_json(
         server,
-        "vg_resume_approval",
+        "atg_resume_approval",
         {
             "thread_id": "thread_nonexistent",
             "action": "invalid_mode",
@@ -386,10 +390,10 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
     )
     assert "error" in bad_action
 
-    # 8. vg_get_mission_report returns structured summary, rounds, agent tree, and feedbacks
+    # 8. atg_get_mission_report returns structured summary, rounds, agent tree, and feedbacks
     report = await _call_tool_json(
         server,
-        "vg_get_mission_report",
+        "atg_get_mission_report",
         {"mission_id": mission_id, "include_agent_feedbacks": True},
     )
     assert report["mission"]["mission_id"] == mission_id
@@ -399,14 +403,14 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
 
     report_no_fb = await _call_tool_json(
         server,
-        "vg_get_mission_report",
+        "atg_get_mission_report",
         {"mission_id": mission_id, "include_agent_feedbacks": False},
     )
     assert report_no_fb["assignments"] == []
 
 
 # ---------------------------------------------------------------------------
-# 3. Typer CLI (`vg mission` & `vg agent`) via CliRunner
+# 3. Typer CLI (`atg mission` & `atg agent`) via CliRunner
 # ---------------------------------------------------------------------------
 
 
@@ -416,22 +420,22 @@ def test_cli_mission_and_agent_subcommands(
 ) -> None:
     _prepare_demo_root(tmp_path)
     ws = _create_sample_workspace(tmp_path, "cli_repo")
-    monkeypatch.setenv("VENTURE_DATA_DIR", str(tmp_path / ".local"))
-    monkeypatch.setenv("VENTURE_MODE", "demo")
+    monkeypatch.setenv("ATG_DATA_DIR", str(tmp_path / ".local"))
+    monkeypatch.setenv("ATG_MODE", "demo")
     runner = CliRunner()
 
     # Legacy command still works
     packs_res = runner.invoke(cli_app, ["packs"])
     assert packs_res.exit_code == 0
 
-    # vg mission presets
+    # atg mission presets
     presets_res = runner.invoke(cli_app, ["mission", "presets"])
     assert presets_res.exit_code == 0
     assert "software_delivery" in presets_res.output
     assert "research_team" in presets_res.output
     assert "solo_founder" in presets_res.output
 
-    # vg mission init
+    # atg mission init
     init_res = runner.invoke(
         cli_app,
         [
@@ -458,12 +462,12 @@ def test_cli_mission_and_agent_subcommands(
     mission_id = mission_match.group(1)
     root_agent_id = root_match.group(1)
 
-    # vg mission list
+    # atg mission list
     list_res = runner.invoke(cli_app, ["mission", "list", "--demo"])
     assert list_res.exit_code == 0, list_res.output
     assert mission_id in list_res.output
 
-    # vg agent spawn
+    # atg agent spawn
     spawn_res = runner.invoke(
         cli_app,
         [
@@ -491,7 +495,7 @@ def test_cli_mission_and_agent_subcommands(
     assert agent_match is not None, spawn_res.output
     spawned_agent_id = agent_match.group(1)
 
-    # vg agent list
+    # atg agent list
     agent_list_res = runner.invoke(
         cli_app,
         ["agent", "list", "--mission", mission_id, "--status", "idle", "--demo"],
@@ -499,7 +503,7 @@ def test_cli_mission_and_agent_subcommands(
     assert agent_list_res.exit_code == 0, agent_list_res.output
     assert spawned_agent_id in agent_list_res.output
 
-    # vg agent update
+    # atg agent update
     update_res = runner.invoke(
         cli_app,
         [
@@ -516,7 +520,7 @@ def test_cli_mission_and_agent_subcommands(
     assert update_res.exit_code == 0, update_res.output
     assert "90s" in update_res.output
 
-    # vg agent assign
+    # atg agent assign
     assign_res = runner.invoke(
         cli_app,
         [
@@ -533,7 +537,7 @@ def test_cli_mission_and_agent_subcommands(
     assert assign_res.exit_code == 0, assign_res.output
     assert spawned_agent_id in assign_res.output
 
-    # vg mission run
+    # atg mission run
     run_res = runner.invoke(
         cli_app,
         [
@@ -549,12 +553,12 @@ def test_cli_mission_and_agent_subcommands(
     assert run_res.exit_code == 0, run_res.output
     assert mission_id in run_res.output
 
-    # vg mission report
+    # atg mission report
     report_res = runner.invoke(cli_app, ["mission", "report", mission_id, "--demo"])
     assert report_res.exit_code == 0, report_res.output
     assert mission_id in report_res.output
 
-    # vg agent terminate
+    # atg agent terminate
     term_res = runner.invoke(
         cli_app,
         [
@@ -800,4 +804,3 @@ def test_api_v02_mission_hitl_approval_get_and_resume(tmp_path: Path) -> None:
         agents2 = client.get("/api/agents", params={"mission_id": m2_id}).json()["agents"]
         rejected_agent = next(a for a in agents2 if a["agent_id"] == sp2_id)
         assert rejected_agent["status"] == "terminated"
-

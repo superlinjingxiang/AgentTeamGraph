@@ -15,4 +15,4 @@ COPY --from=web-builder /app/web/dist ./web/dist
 RUN uv pip install --system .
 
 EXPOSE 8000
-CMD ["vg", "serve", "--host", "0.0.0.0", "--port", "8000", "--demo"]
+CMD ["atg", "serve", "--host", "0.0.0.0", "--port", "8000", "--demo"]

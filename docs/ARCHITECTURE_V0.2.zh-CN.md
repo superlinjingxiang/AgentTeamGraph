@@ -1,4 +1,4 @@
-# VentureGraph v0.2 架构蓝图
+# AgentTeamGraph v0.2 架构蓝图
 
 [English](./ARCHITECTURE_V0.2.md) | 简体中文
 
@@ -9,10 +9,10 @@
 ## 1. 设计目标与定位升级
 
 ### 背景
-VentureGraph v0.1 已经具备完整的生产级 LangGraph 运行时底座（`StateGraph`、`Send()` 并行扇出、原生 `interrupt()` + `Command(resume=...)` HITL 人工审批、`AsyncSqliteSaver` 持久化、双层 `WorkerAdapters` 以及零 API Key 的 `FastMCP` 模式）。但目前的领域模型和内置模块仍与“独立开发者副业营收（3 条固定赛道）”紧耦合。
+AgentTeamGraph v0.1 已经具备完整的生产级 LangGraph 运行时底座（`StateGraph`、`Send()` 并行扇出、原生 `interrupt()` + `Command(resume=...)` HITL 人工审批、`AsyncSqliteSaver` 持久化、双层 `WorkerAdapters` 以及零 API Key 的 `FastMCP` 模式）。但目前的领域模型和内置模块仍与“独立开发者副业营收（3 条固定赛道）”紧耦合。
 
 ### v0.2 目标愿景
-将 VentureGraph 抽象为**通用顶层决策 Agent 团队控制面**：
+将 AgentTeamGraph 抽象为**通用顶层决策 Agent 团队控制面**：
 1. **极简输入**：用户只需提供简洁的 **Prompt + 本地/远程工程路径**（声明顶层角色、目标、工程范围与安全边界）。
 2. **动态创建与管理下层 Agent**：顶层决策团队在运行时按需动态创建（Spawn）、配置权限、派发任务、纠偏重定向以及终止下层专职 Agent——新增业务场景无需每次手写 Python 子图。
 3. **有界自主反馈闭环**：下层 Agent 在受限工程路径内执行调研/分析/协作并返回结构化反馈；顶层决策团队据此评估达成度，自主迭代重派或追加新 Agent，最终收敛输出决策报告。
@@ -21,7 +21,7 @@ VentureGraph v0.1 已经具备完整的生产级 LangGraph 运行时底座（`St
 ### 核心架构不变量
 - **原生 LangGraph 原语（不使用废弃接口）**：严格基于官方推荐的 `StateGraph`、`Command(update=..., goto=...)`、`Send(node, arg, timeout=...)`、`interrupt(value, ...)` 与 `AsyncSqliteSaver` 构建，显式避开已停止维护的 `langgraph-supervisor`。
 - **双存储分离（延续 v0.1 设计）**：图执行检查点与可恢复中断保存在 `AsyncSqliteSaver`（`checkpoints.sqlite`），可查询的 Agent 组织树、Spec、轮次记录与前端展示数据保存在 `AppStore`（`app.sqlite`）。
-- **平滑向后兼容**：v0.1 的副业营收工作流（`content_media`、`quant_research`、`opportunity_discovery`、`RevenueLedger` 以及现有 `venturegraph_*` MCP 工具）整体迁移至 `presets/solo_founder/`，作为官方内置参考预设，不破坏现有用法和测试。
+- **平滑向后兼容**：v0.1 的副业营收工作流（`content_media`、`quant_research`、`opportunity_discovery`、`RevenueLedger` 以及现有 `atg_portfolio_*` MCP 工具）整体迁移至 `presets/solo_founder/`，作为官方内置参考预设，不破坏现有用法和测试。
 
 ---
 
@@ -31,7 +31,7 @@ VentureGraph v0.1 已经具备完整的生产级 LangGraph 运行时底座（`St
 
 ```mermaid
 flowchart TD
-    User["用户输入：Prompt + 角色定义 + 工程路径"] --> Entry["接入层（vg CLI / 零 Key FastMCP / Web UI / LangGraph Studio）"]
+    User["用户输入：Prompt + 角色定义 + 工程路径"] --> Entry["接入层（atg CLI / 零 Key FastMCP / Web UI / LangGraph Studio）"]
     Entry --> Compile["Prompt 编译器与清单校验"]
     Compile --> Policy["PolicyEngine（路径沙箱 + 权限单调衰减 + 预算熔断）"]
     Policy --> Exec["顶层决策 Agent 团队（LangGraph StateGraph）"]
@@ -114,9 +114,9 @@ stateDiagram-v2
 
 ---
 
-## 3. 核心数据模型（`src/venturegraph/core/schemas.py`）
+## 3. 核心数据模型（`src/agentteamgraph/core/schemas.py`）
 
-所有新增模型均采用 Pydantic v2（`>=2.8.0`），并**必须**同步注册到 `src/venturegraph/graph/runtime.py` 的 `_ALLOWED_MSGPACK_MODULES` 白名单中，确保 `JsonPlusSerializer` 安全反序列化检查点。
+所有新增模型均采用 Pydantic v2（`>=2.8.0`），并**必须**同步注册到 `src/agentteamgraph/graph/runtime.py` 的 `_ALLOWED_MSGPACK_MODULES` 白名单中，确保 `JsonPlusSerializer` 安全反序列化检查点。
 
 ### 3.1 通用控制面 Schema
 
@@ -267,9 +267,9 @@ class EvaluationVerdict(BaseModel):
 
 ---
 
-## 4. LangGraph 状态与节点契约（`src/venturegraph/graph/`）
+## 4. LangGraph 状态与节点契约（`src/agentteamgraph/graph/`）
 
-### 4.1 `MissionGraphState`（`src/venturegraph/graph/state.py`）
+### 4.1 `MissionGraphState`（`src/agentteamgraph/graph/state.py`）
 
 ```python
 def _merge_agents(
@@ -323,7 +323,7 @@ class MissionGraphState(TypedDict, total=False):
 
 ---
 
-## 5. 安全治理、路径沙箱与护栏（`src/venturegraph/core/policy.py`）
+## 5. 安全治理、路径沙箱与护栏（`src/agentteamgraph/core/policy.py`）
 
 顶层 Agent 一旦具备“动态创建子 Agent + 绑定真实本地工程路径”的能力，安全边界必须靠代码硬约束，绝不能依赖提示词自觉。
 
@@ -344,28 +344,28 @@ class MissionGraphState(TypedDict, total=False):
 
 ## 6. 顶层管理 Tool 契约（内部编排 + 零 Key MCP）
 
-统一的业务服务层（`MissionService` 与 `AgentManagerService`）同时支撑内部 LangGraph 编排、`vg` CLI 以及零 API Key 的 `FastMCP` 服务端（`src/venturegraph/mcp_server/server.py`）。
+统一的业务服务层（`MissionService` 与 `AgentManagerService`）同时支撑内部 LangGraph 编排、`atg` CLI 以及零 API Key 的 `FastMCP` 服务端（`src/agentteamgraph/mcp_server/server.py`）。
 
 ### 6.1 v0.2 控制面 MCP 工具清单
 
 | 工具名 | 关键参数 | 行为与安全约束 |
 | --- | --- | --- |
-| `vg_init_mission` | `prompt`, `workspace_paths`, `executive_role=""`, `preset=""`, `max_rounds=3` | 将自然语言 Prompt 与工程路径编译为 `MissionSpec`，初始化顶层决策 Agent 并落库。 |
-| `vg_spawn_agent` | `mission_id`, `parent_id`, `name`, `role`, `system_prompt`, `workspace_ids`, `allowed_paths=[]`, `allowed_adapters=["execplan_export"]`, `risk_ceiling="read_only"` | 经 `PolicyEngine.validate_spawn` 校验；只读立即激活，写权限置为 `PROPOSED` 等待 HITL。 |
-| `vg_list_agents` | `mission_id=""`, `status=""`, `parent_id=""` | 返回分层 Agent 组织树与实时生命周期状态。 |
-| `vg_update_agent` | `agent_id`, `system_prompt=""`, `status=""`, `allowed_paths_json=""`, `timeout_seconds=0` | 暂停、恢复或重定向子 Agent，禁止任何形式提权。 |
-| `vg_terminate_agent` | `agent_id`, `reason`, `cascade=True` | 终止目标子 Agent（可选级联终止其下级 Agent）并写入审计日志。 |
-| `vg_assign_task` | `agent_id`, `title`, `instruction`, `acceptance_criteria_json="[]"`, `dry_run=True` | 向指定受管子 Agent 派发 `AgentAssignment` 并记录结构化 `AgentFeedback`。 |
-| `vg_run_mission` | `mission_id`, `instruction=""`, `dry_run=True` | 启动 LangGraph 自主反馈闭环，运行至收敛或触发 HITL `interrupt()`。 |
-| `vg_resume_approval` | `thread_id`, `action="approve_all"`, `decisions_json=""` | 通过 `Command(resume=...)` 恢复中断，同时支持审批 `WorkOrder` 与写权限子 Agent 创建。 |
-| `vg_get_mission_report` | `mission_id`, `include_agent_feedbacks=True` | 获取决策摘要、各轮验收结论、Agent 状态树、阻塞项与产物路径。 |
+| `atg_init_mission` | `prompt`, `workspace_paths`, `executive_role=""`, `preset=""`, `max_rounds=3` | 将自然语言 Prompt 与工程路径编译为 `MissionSpec`，初始化顶层决策 Agent 并落库。 |
+| `atg_spawn_agent` | `mission_id`, `parent_id`, `name`, `role`, `system_prompt`, `workspace_ids`, `allowed_paths=[]`, `allowed_adapters=["execplan_export"]`, `risk_ceiling="read_only"` | 经 `PolicyEngine.validate_spawn` 校验；只读立即激活，写权限置为 `PROPOSED` 等待 HITL。 |
+| `atg_list_agents` | `mission_id=""`, `status=""`, `parent_id=""` | 返回分层 Agent 组织树与实时生命周期状态。 |
+| `atg_update_agent` | `agent_id`, `system_prompt=""`, `status=""`, `allowed_paths_json=""`, `timeout_seconds=0` | 暂停、恢复或重定向子 Agent，禁止任何形式提权。 |
+| `atg_terminate_agent` | `agent_id`, `reason`, `cascade=True` | 终止目标子 Agent（可选级联终止其下级 Agent）并写入审计日志。 |
+| `atg_assign_task` | `agent_id`, `title`, `instruction`, `acceptance_criteria_json="[]"`, `dry_run=True` | 向指定受管子 Agent 派发 `AgentAssignment` 并记录结构化 `AgentFeedback`。 |
+| `atg_run_mission` | `mission_id`, `instruction=""`, `dry_run=True` | 启动 LangGraph 自主反馈闭环，运行至收敛或触发 HITL `interrupt()`。 |
+| `atg_resume_approval` | `thread_id`, `action="approve_all"`, `decisions_json=""` | 通过 `Command(resume=...)` 恢复中断，同时支持审批 `WorkOrder` 与写权限子 Agent 创建。 |
+| `atg_get_mission_report` | `mission_id`, `include_agent_feedbacks=True` | 获取决策摘要、各轮验收结论、Agent 状态树、阻塞项与产物路径。 |
 
 ### 6.2 v0.1 兼容保留
-现有 8 个 `venturegraph_*` MCP 工具继续保留为轻量兼容封装，底层转发至 `presets/solo_founder`，在 v0.x 周期内保持兼容。
+现有 8 个 `atg_portfolio_*` MCP 工具继续保留为轻量兼容封装，底层转发至 `presets/solo_founder`，在 v0.x 周期内保持兼容。
 
 ---
 
-## 7. SQLite 存储演进（`src/venturegraph/storage/app_store.py`）
+## 7. SQLite 存储演进（`src/agentteamgraph/storage/app_store.py`）
 
 保留现有 7 张表不动，增量追加 **4 张控制面表**：
 
@@ -427,7 +427,7 @@ CREATE INDEX IF NOT EXISTS idx_assignments_mission_round ON agent_assignments(mi
 ## 8. 目录结构与 `presets/` 迁移方案
 
 ```text
-src/venturegraph/
+src/agentteamgraph/
 ├── core/
 │   ├── config.py                  # RuntimeSettings（保持不变）
 │   ├── llm.py                     # ModelRouter（保持不变）
@@ -453,8 +453,8 @@ src/venturegraph/
 │   ├── research_team/             # 声明式 YAML 预设（首席研究员 + 资料/质疑/综合子 Agent）
 │   └── solo_founder/              # 从 v0.1 packs/ 迁移而来（content_media / quant_research / opportunity_discovery）
 ├── packs/                         # 向 presets/solo_founder/packs/ 的兼容重导出层
-├── mcp_server/server.py           # 9 个通用 vg_* 控制面工具 + 8 个旧版 venturegraph_* 兼容别名
-├── cli/main.py                    # 新增 `vg mission` 与 `vg agent` 子命令，保留旧命令
+├── mcp_server/server.py           # 9 个通用 atg_* 控制面工具 + 8 个旧版 atg_portfolio_* 兼容别名
+├── cli/main.py                    # 新增 `atg mission` 与 `atg agent` 子命令，保留旧命令
 ├── server/app.py                  # 新增 `/api/missions`、`/api/agents`、`/api/rounds` 接口
 └── storage/app_store.py           # 新增 4 张控制面表
 ```
@@ -465,14 +465,14 @@ src/venturegraph/
 
 | 里程碑 | 核心范围 | 关键验收测试 |
 | --- | --- | --- |
-| **v0.2.0 — 通用控制面与动态派生** | 通用 Schema、`PolicyEngine`、`AgentManagerService`、`prompt_runner.py`、4 张新 `AppStore` 表、`presets/solo_founder/` 迁移、`vg mission`/`vg agent` CLI、9 个 `vg_*` MCP 工具。 | `test_policy_attenuation.py`、`test_agent_lifecycle.py`，以及现有 7 套 v0.1 测试全绿。 |
+| **v0.2.0 — 通用控制面与动态派生** | 通用 Schema、`PolicyEngine`、`AgentManagerService`、`prompt_runner.py`、4 张新 `AppStore` 表、`presets/solo_founder/` 迁移、`atg mission`/`atg agent` CLI、9 个 `atg_*` MCP 工具。 | `test_policy_attenuation.py`、`test_agent_lifecycle.py`，以及现有 7 套 v0.1 测试全绿。 |
 | **v0.3.0 — 有界自主闭环与前端组织树** | `orchestrator_graph.py`、单任务 `Send(..., timeout=...)`、预算熔断、`MissionPromptBar.tsx` + `AgentTreePanel.tsx`、`software_delivery` 与 `research_team` 声明式预设。 | `test_autonomous_feedback_loop.py`、`test_offline_demo_mission.py`。 |
-| **v0.4.0 — 完整演示与社区发布** | 多仓库 `Software Delivery` 60 秒 GIF 演示、LangSmith Studio 视图、Release Notes 与社区首发。 | `ruff check`、`mypy src`、`pytest`、`vg demo` 与 `vg mcp` 端到端冒烟测试。 |
+| **v0.4.0 — 完整演示与社区发布** | 多仓库 `Software Delivery` 60 秒 GIF 演示、LangSmith Studio 视图、Release Notes 与社区首发。 | `ruff check`、`mypy src`、`pytest`、`atg demo` 与 `atg mcp` 端到端冒烟测试。 |
 
 ---
 
 ## 10. 设计权衡与非目标（Non-Goals）
 
 - **有界自主而非失控死循环**：每个任务必须显式配置 `max_rounds`、`max_spawned_agents`、`max_tree_depth` 与单任务超时；无限制自我繁殖是明确的非目标。
-- **做控制面，不重复造编码 CLI 轮子**：VentureGraph 并非要替代 Claude Code、Codex 或 IDE Agent，而是通过 Layer-2 `WorkerAdapters` 与 `FastMCP` 统一编排、限权、审计并把关它们的执行。
+- **做控制面，不重复造编码 CLI 轮子**：AgentTeamGraph 并非要替代 Claude Code、Codex 或 IDE Agent，而是通过 Layer-2 `WorkerAdapters` 与 `FastMCP` 统一编排、限权、审计并把关它们的执行。
 - **本地优先与隐私隔离**：工程路径、凭证、SQLite 数据库与生成的决策简报始终严格隔离在 gitignored 的 `.local/` 目录中。

@@ -70,7 +70,7 @@ export function ApprovalInbox({ data, busy, onResume }: Props) {
       decisions: pending.work_orders.map((wo) => ({
         work_order_id: wo.id,
         action: getChoice(wo.id),
-        reviewer_note: "Reviewed in VentureGraph Command Center",
+        reviewer_note: "Reviewed in AgentTeamGraph Command Center",
       })),
     });
   };

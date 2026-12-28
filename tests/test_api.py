@@ -4,14 +4,14 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from venturegraph.core.config import RuntimeSettings
-from venturegraph.server.app import create_app
+from agentteamgraph.core.config import RuntimeSettings
+from agentteamgraph.server.app import create_app
 
 
 def test_api_full_demo_workflow(tmp_path: Path) -> None:
     settings = RuntimeSettings(
-        venture_mode="demo",
-        venture_data_dir=str(tmp_path / ".local"),
+        atg_mode="demo",
+        atg_data_dir=str(tmp_path / ".local"),
     )
     app = create_app(demo=True, root_dir=tmp_path, settings=settings)
 

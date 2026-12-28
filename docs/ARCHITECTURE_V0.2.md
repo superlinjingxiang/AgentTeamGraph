@@ -1,18 +1,18 @@
-# VentureGraph v0.2 Architecture Blueprint
+# AgentTeamGraph v0.2 Architecture Blueprint
 
 [简体中文](./ARCHITECTURE_V0.2.zh-CN.md) | English
 
-> **Evolving VentureGraph from a Vertical Solo-Founder Chief-of-Staff into a Prompt-Driven Hierarchical Multi-Agent Control Plane**
+> **Evolving AgentTeamGraph from a Vertical Solo-Founder Chief-of-Staff into a Prompt-Driven Hierarchical Multi-Agent Control Plane**
 
 ---
 
 ## 1. Design Goal & Positioning Shift
 
 ### Background
-VentureGraph v0.1 already implements a production-oriented LangGraph runtime (`StateGraph`, parallel `Send()` fan-out, native `interrupt()` + `Command(resume=...)` HITL approvals, `AsyncSqliteSaver`, dual-layer `WorkerAdapters`, and zero-API-key `FastMCP` mode). However, its domain schemas and built-in packs are tightly coupled to a 3-track solo-founder revenue narrative (`PortfolioConfig`, `RevenueGoal`, `content_media` / `quant_research` / `opportunity_discovery`).
+AgentTeamGraph v0.1 already implements a production-oriented LangGraph runtime (`StateGraph`, parallel `Send()` fan-out, native `interrupt()` + `Command(resume=...)` HITL approvals, `AsyncSqliteSaver`, dual-layer `WorkerAdapters`, and zero-API-key `FastMCP` mode). However, its domain schemas and built-in packs are tightly coupled to a 3-track solo-founder revenue narrative (`PortfolioConfig`, `RevenueGoal`, `content_media` / `quant_research` / `opportunity_discovery`).
 
 ### v0.2 Target Vision
-Generalize VentureGraph into a **prompt-driven, top-level executive multi-agent control plane** where:
+Generalize AgentTeamGraph into a **prompt-driven, top-level executive multi-agent control plane** where:
 1. **Minimal User Input**: The user provides a concise **Prompt + local/remote project paths** (defining top-level roles, objectives, workspace boundaries, and guardrails).
 2. **Dynamic Sub-Agent Creation & Lifecycle Management**: The top-level executive team dynamically spawns, configures, scopes, assigns, redirects, and terminates specialist sub-agents at runtime — without writing custom Python subgraphs for every new domain.
 3. **Bounded Autonomous Feedback Loop**: Sub-agents inspect or act within scoped project paths and return structured feedback; the executive team evaluates results, iterates/re-assigns or spawns follow-up specialists autonomously, and converges into a concise executive report.
@@ -21,7 +21,7 @@ Generalize VentureGraph into a **prompt-driven, top-level executive multi-agent 
 ### Core Architectural Invariants
 - **Native LangGraph Primitives (No Deprecated APIs)**: Built on LangGraph `StateGraph`, `Command(update=..., goto=...)`, `Send(node, arg, timeout=...)`, `interrupt(value, ...)`, and `AsyncSqliteSaver`. Explicitly avoids the deprecated `langgraph-supervisor` package.
 - **Dual-Store Separation (Preserved from v0.1)**: Execution checkpoints and resumable interrupts live in LangGraph's `AsyncSqliteSaver` (`checkpoints.sqlite`), while queryable agent trees, specs, round histories, and UI views live in `AppStore` (`app.sqlite`).
-- **Backward-Compatible Evolution**: The existing solo-founder workflow (`content_media`, `quant_research`, `opportunity_discovery`, `RevenueLedger`, and `venturegraph_*` MCP tools) migrates cleanly into `presets/solo_founder/` as an official reference preset.
+- **Backward-Compatible Evolution**: The existing solo-founder workflow (`content_media`, `quant_research`, `opportunity_discovery`, `RevenueLedger`, and `atg_portfolio_*` MCP tools) migrates cleanly into `presets/solo_founder/` as an official reference preset.
 
 ---
 
@@ -31,7 +31,7 @@ Generalize VentureGraph into a **prompt-driven, top-level executive multi-agent 
 
 ```mermaid
 flowchart TD
-    User["User Input: Prompt + Roles + Project Paths"] --> Entry["Entry Layer (vg CLI / FastMCP Zero-Key / Web UI / LangGraph Studio)"]
+    User["User Input: Prompt + Roles + Project Paths"] --> Entry["Entry Layer (atg CLI / FastMCP Zero-Key / Web UI / LangGraph Studio)"]
     Entry --> Compile["Prompt Compiler & Manifest Validator"]
     Compile --> Policy["PolicyEngine (Path Sandbox + Permission Attenuation + Budgets)"]
     Policy --> Exec["Top-Level Executive Team (LangGraph StateGraph)"]
@@ -114,9 +114,9 @@ stateDiagram-v2
 
 ---
 
-## 3. Core Data Models (`src/venturegraph/core/schemas.py`)
+## 3. Core Data Models (`src/agentteamgraph/core/schemas.py`)
 
-All new models follow Pydantic v2 (`>=2.8.0`) and **must** be registered in `_ALLOWED_MSGPACK_MODULES` in `src/venturegraph/graph/runtime.py` so `JsonPlusSerializer` safely deserializes checkpoints.
+All new models follow Pydantic v2 (`>=2.8.0`) and **must** be registered in `_ALLOWED_MSGPACK_MODULES` in `src/agentteamgraph/graph/runtime.py` so `JsonPlusSerializer` safely deserializes checkpoints.
 
 ### 3.1 Generic Control-Plane Schemas
 
@@ -267,9 +267,9 @@ class EvaluationVerdict(BaseModel):
 
 ---
 
-## 4. LangGraph State & Node Contracts (`src/venturegraph/graph/`)
+## 4. LangGraph State & Node Contracts (`src/agentteamgraph/graph/`)
 
-### 4.1 `MissionGraphState` (`src/venturegraph/graph/state.py`)
+### 4.1 `MissionGraphState` (`src/agentteamgraph/graph/state.py`)
 
 ```python
 def _merge_agents(
@@ -323,7 +323,7 @@ class MissionGraphState(TypedDict, total=False):
 
 ---
 
-## 5. Security, Path Sandboxing & Guardrails (`src/venturegraph/core/policy.py`)
+## 5. Security, Path Sandboxing & Guardrails (`src/agentteamgraph/core/policy.py`)
 
 Because top-level agents dynamically spawn sub-agents targeting real local directories, security is enforced programmatically — never by prompt instruction alone.
 
@@ -344,28 +344,28 @@ When parent agent `P` requests spawning child agent `C`, `PolicyEngine.validate_
 
 ## 6. Management Tool Contracts (Internal + Zero-Key MCP)
 
-The shared service layer (`MissionService` & `AgentManagerService`) powers internal LangGraph orchestration, the `vg` CLI, and the Zero-Key `FastMCP` server (`src/venturegraph/mcp_server/server.py`).
+The shared service layer (`MissionService` & `AgentManagerService`) powers internal LangGraph orchestration, the `atg` CLI, and the Zero-Key `FastMCP` server (`src/agentteamgraph/mcp_server/server.py`).
 
 ### 6.1 v0.2 Control-Plane MCP Tools
 
 | Tool Name | Key Arguments | Behavior & Safety Rule |
 | --- | --- | --- |
-| `vg_init_mission` | `prompt`, `workspace_paths`, `executive_role=""`, `preset=""`, `max_rounds=3` | Compiles prompt + project paths into a validated `MissionSpec`, creates root executive agent, persists to `AppStore`. |
-| `vg_spawn_agent` | `mission_id`, `parent_id`, `name`, `role`, `system_prompt`, `workspace_ids`, `allowed_paths=[]`, `allowed_adapters=["execplan_export"]`, `risk_ceiling="read_only"` | Enforces `PolicyEngine.validate_spawn`. Activates immediately if `read_only`; marks `PROPOSED` (awaiting HITL) if write-privileged. |
-| `vg_list_agents` | `mission_id=""`, `status=""`, `parent_id=""` | Returns hierarchical agent org tree and live lifecycle state. |
-| `vg_update_agent` | `agent_id`, `system_prompt=""`, `status=""`, `allowed_paths_json=""`, `timeout_seconds=0` | Pauses, resumes, or redirects a managed sub-agent; blocks privilege escalation. |
-| `vg_terminate_agent` | `agent_id`, `reason`, `cascade=True` | Terminates target sub-agent (and optionally its descendants) with an audit log entry. |
-| `vg_assign_task` | `agent_id`, `title`, `instruction`, `acceptance_criteria_json="[]"`, `dry_run=True` | Dispatches an `AgentAssignment` to a managed sub-agent and records structured `AgentFeedback`. |
-| `vg_run_mission` | `mission_id`, `instruction=""`, `dry_run=True` | Runs the LangGraph autonomous feedback loop until convergence or HITL `interrupt()`. |
-| `vg_resume_approval` | `thread_id`, `action="approve_all"`, `decisions_json=""` | Resumes paused `interrupt()` via `Command(resume=...)` for both `WorkOrder`s and write-capable spawns. |
-| `vg_get_mission_report` | `mission_id`, `include_agent_feedbacks=True` | Returns executive summary, round verdicts, agent tree, open blockers, and artifact paths. |
+| `atg_init_mission` | `prompt`, `workspace_paths`, `executive_role=""`, `preset=""`, `max_rounds=3` | Compiles prompt + project paths into a validated `MissionSpec`, creates root executive agent, persists to `AppStore`. |
+| `atg_spawn_agent` | `mission_id`, `parent_id`, `name`, `role`, `system_prompt`, `workspace_ids`, `allowed_paths=[]`, `allowed_adapters=["execplan_export"]`, `risk_ceiling="read_only"` | Enforces `PolicyEngine.validate_spawn`. Activates immediately if `read_only`; marks `PROPOSED` (awaiting HITL) if write-privileged. |
+| `atg_list_agents` | `mission_id=""`, `status=""`, `parent_id=""` | Returns hierarchical agent org tree and live lifecycle state. |
+| `atg_update_agent` | `agent_id`, `system_prompt=""`, `status=""`, `allowed_paths_json=""`, `timeout_seconds=0` | Pauses, resumes, or redirects a managed sub-agent; blocks privilege escalation. |
+| `atg_terminate_agent` | `agent_id`, `reason`, `cascade=True` | Terminates target sub-agent (and optionally its descendants) with an audit log entry. |
+| `atg_assign_task` | `agent_id`, `title`, `instruction`, `acceptance_criteria_json="[]"`, `dry_run=True` | Dispatches an `AgentAssignment` to a managed sub-agent and records structured `AgentFeedback`. |
+| `atg_run_mission` | `mission_id`, `instruction=""`, `dry_run=True` | Runs the LangGraph autonomous feedback loop until convergence or HITL `interrupt()`. |
+| `atg_resume_approval` | `thread_id`, `action="approve_all"`, `decisions_json=""` | Resumes paused `interrupt()` via `Command(resume=...)` for both `WorkOrder`s and write-capable spawns. |
+| `atg_get_mission_report` | `mission_id`, `include_agent_feedbacks=True` | Returns executive summary, round verdicts, agent tree, open blockers, and artifact paths. |
 
 ### 6.2 Legacy Compatibility
-All 8 v0.1 `venturegraph_*` MCP tools remain registered as thin compatibility wrappers backed by `presets/solo_founder` through v0.x.
+All 8 v0.1 `atg_portfolio_*` MCP tools remain registered as thin compatibility wrappers backed by `presets/solo_founder` through v0.x.
 
 ---
 
-## 7. SQLite Storage Evolution (`src/venturegraph/storage/app_store.py`)
+## 7. SQLite Storage Evolution (`src/agentteamgraph/storage/app_store.py`)
 
 All 7 existing v0.1 tables remain untouched. v0.2 appends **4 additive tables**:
 
@@ -427,7 +427,7 @@ CREATE INDEX IF NOT EXISTS idx_assignments_mission_round ON agent_assignments(mi
 ## 8. Directory & `presets/` Migration Plan
 
 ```text
-src/venturegraph/
+src/agentteamgraph/
 ├── core/
 │   ├── config.py                  # RuntimeSettings (preserved)
 │   ├── llm.py                     # ModelRouter (preserved)
@@ -442,7 +442,7 @@ src/venturegraph/
 │   ├── state.py                   # MissionGraphState + legacy PortfolioGraphState
 │   ├── orchestrator_graph.py      # NEW: v0.2 general autonomous supervisor + feedback loop graph
 │   ├── ceo_graph.py               # Compatibility wrapper delegating to orchestrator_graph + solo_founder preset
-│   └── runtime.py                 # VentureRuntime supporting MissionSpec & PortfolioConfig + msgpack allowlist
+│   └── runtime.py                 # AgentTeamRuntime supporting MissionSpec & PortfolioConfig + msgpack allowlist
 ├── adapters/                      # Existing 5 Layer-2 adapters (adds PolicyEngine path validation)
 ├── scanners/
 │   ├── local_scanner.py           # NEW: Generic local project tree / git / markdown / test scanner
@@ -453,8 +453,8 @@ src/venturegraph/
 │   ├── research_team/             # Declarative YAML preset (Lead Analyst + Evidence / Critic / Synthesizer)
 │   └── solo_founder/              # Migrated from v0.1 packs/ (content_media, quant_research, opportunity_discovery)
 ├── packs/                         # Re-export shim to presets/solo_founder/packs/
-├── mcp_server/server.py           # 9 generic vg_* control-plane tools + 8 legacy venturegraph_* aliases
-├── cli/main.py                    # Adds `vg mission` & `vg agent` commands alongside existing CLI
+├── mcp_server/server.py           # 9 generic atg_* control-plane tools + 8 legacy atg_portfolio_* aliases
+├── cli/main.py                    # Adds `atg mission` & `atg agent` commands alongside existing CLI
 ├── server/app.py                  # Adds `/api/missions`, `/api/agents`, `/api/rounds` endpoints
 └── storage/app_store.py           # Adds 4 additive control-plane tables
 ```
@@ -465,14 +465,14 @@ src/venturegraph/
 
 | Milestone | Scope | Key Acceptance Tests |
 | --- | --- | --- |
-| **v0.2.0 — Core Control Plane & Dynamic Spawning** | Generic schemas, `PolicyEngine`, `AgentManagerService`, `prompt_runner.py`, 4 new `AppStore` tables, `presets/solo_founder/` migration, `vg mission` / `vg agent` CLI, 9 `vg_*` MCP tools. | `test_policy_attenuation.py`, `test_agent_lifecycle.py`, plus all 7 existing v0.1 test suites staying green. |
+| **v0.2.0 — Core Control Plane & Dynamic Spawning** | Generic schemas, `PolicyEngine`, `AgentManagerService`, `prompt_runner.py`, 4 new `AppStore` tables, `presets/solo_founder/` migration, `atg mission` / `atg agent` CLI, 9 `atg_*` MCP tools. | `test_policy_attenuation.py`, `test_agent_lifecycle.py`, plus all 7 existing v0.1 test suites staying green. |
 | **v0.3.0 — Autonomous Feedback Loop & Web Org Tree** | `orchestrator_graph.py`, per-task `Send(..., timeout=...)`, budget circuit-breakers, `MissionPromptBar.tsx` + `AgentTreePanel.tsx`, declarative `software_delivery` & `research_team` presets. | `test_autonomous_feedback_loop.py`, `test_offline_demo_mission.py`. |
-| **v0.4.0 — Launch Polish & Demo Package** | Multi-repo `Software Delivery` 60s GIF demo, LangSmith Studio showcase, release notes & community launch. | `ruff check`, `mypy src`, `pytest`, end-to-end `vg demo` & `vg mcp` verification. |
+| **v0.4.0 — Launch Polish & Demo Package** | Multi-repo `Software Delivery` 60s GIF demo, LangSmith Studio showcase, release notes & community launch. | `ruff check`, `mypy src`, `pytest`, end-to-end `atg demo` & `atg mcp` verification. |
 
 ---
 
 ## 10. Design Trade-offs & Non-Goals
 
 - **Bounded Autonomy over Unconstrained Loops**: Every autonomous mission requires explicit `max_rounds`, `max_spawned_agents`, `max_tree_depth`, and per-task `timeout_seconds` limits. Unbounded self-spawning is an explicit non-goal.
-- **Control Plane over Reinventing Coding CLIs**: VentureGraph does not try to replace Claude Code, Codex, or IDE coding agents; it orchestrates, scopes, audits, and gates them cleanly through Layer-2 `WorkerAdapters` and `FastMCP`.
+- **Control Plane over Reinventing Coding CLIs**: AgentTeamGraph does not try to replace Claude Code, Codex, or IDE coding agents; it orchestrates, scopes, audits, and gates them cleanly through Layer-2 `WorkerAdapters` and `FastMCP`.
 - **Local-First & Private-Safe**: Project paths, credentials, SQLite databases, and generated executive briefs remain strictly inside gitignored `.local/`.

@@ -2,8 +2,8 @@
 
 import pytest
 
-from venturegraph.core.schemas import AdapterType, WorkOrder
-from venturegraph.packs.quant_research.graph import (
+from agentteamgraph.core.schemas import AdapterType, WorkOrder
+from agentteamgraph.packs.quant_research.graph import (
     QuantSafetyViolation,
     enforce_quant_safety_guardrail,
 )

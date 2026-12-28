@@ -1,18 +1,18 @@
-# VentureGraph
+# AgentTeamGraph
 
 > **基于 LangGraph 的提示词驱动分层多智能体控制面 —— 顶层决策编排、受限子 Agent 协同、默认关闭的 HITL 人工审批与零 API Key MCP 模式**
 
 [English](./README.md) | 简体中文
 
-**VentureGraph** 是一个开源的 **LangGraph 多智能体顶层决策控制面（Executive Control Plane）**。你只需提供极简输入——**规定角色、目标与本地工程路径的 Prompt**——即可让顶层决策团队跨工程动态派生并管理受限子 Agent，在有界自主反馈闭环中迭代验收，通过可插拔的 Layer-2 执行适配器落地干活，并将所有可写子 Agent 派生与外部副作用严格收口在可持久化的 HITL 人工审批闸门之后。
+**AgentTeamGraph** 是一个开源的 **LangGraph 多智能体顶层决策控制面（Executive Control Plane）**。你只需提供极简输入——**规定角色、目标与本地工程路径的 Prompt**——即可让顶层决策团队跨工程动态派生并管理受限子 Agent，在有界自主反馈闭环中迭代验收，通过可插拔的 Layer-2 执行适配器落地干活，并将所有可写子 Agent 派生与外部副作用严格收口在可持久化的 HITL 人工审批闸门之后。
 
 > **项目当前状态（`v0.2.0` 已发布 → `v0.3.0` 规划中）**
-> - **已实现（`v0.2.0` — `main` 分支已上线）**：通用 `MissionSpec` 与 `AgentSpec`、`PolicyEngine`（本地目录路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时动态派生 / 更新 / 级联终止）、`orchestrator_graph.py` 有界自主反馈闭环（`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`）、`LocalWorkspaceScanner`、声明式 `software_delivery` 与 `research_team` 预设及迁移后的 `solo_founder` 预设、`vg mission` / `vg agent` 命令行、9 个 `vg_*` MCP 工具（与 v0.1 兼容工具共 17 个），以及 v0.2 REST API 与 HITL 审批恢复。完整设计见：[v0.2 架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md) | [v0.2 Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md)。
+> - **已实现（`v0.2.0` — `main` 分支已上线）**：通用 `MissionSpec` 与 `AgentSpec`、`PolicyEngine`（本地目录路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时动态派生 / 更新 / 级联终止）、`orchestrator_graph.py` 有界自主反馈闭环（`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`）、`LocalWorkspaceScanner`、声明式 `software_delivery` 与 `research_team` 预设及迁移后的 `solo_founder` 预设、`atg mission` / `atg agent` 命令行、9 个 `atg_*` MCP 工具（与 8 个 `atg_portfolio_*` 独立开发者预设工具共 17 个），以及 v0.2 REST API 与 HITL 审批恢复。完整设计见：[v0.2 架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md) | [v0.2 Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md)。
 > - **规划中（`v0.3.0`）**：Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨。
 
 ---
 
-## 为什么做 VentureGraph？
+## 为什么做 AgentTeamGraph？
 
 多智能体系统在真实工程环境里落地，通常会卡在三个问题上：
 
@@ -20,13 +20,13 @@
 2. **要么失控、要么处处人工盯盘**：完全放任自主容易误改真实文件或线上状态；全手动确认又会让只读调研步骤效率极低。
 3. **编码 Agent 与本地脚本各自为战**：CLI 编码 Agent（Codex / Claude Code）、GitHub Issues、本地脚本和 MCP Server 缺乏统一的任务调度、副作用预览与审批审计链。
 
-VentureGraph 基于原生 **LangChain / LangGraph** 原语解决这些问题：
+AgentTeamGraph 基于原生 **LangChain / LangGraph** 原语解决这些问题：
 
 - **有界自主反馈闭环（`StateGraph` + `Send` + `Command`）**：将自然语言 Prompt 与本地目录编译为 `MissionSpec`，通过 `LocalWorkspaceScanner` 扫描工程上下文，以 `Send()` 并行扇出受限子 Agent，并经由 `feedback_evaluator` 迭代直至收敛或触发最大轮次熔断。
 - **运行时子 Agent 生命周期与 `PolicyEngine`**：`AgentManagerService` 支持运行时动态派生（spawn）、更新（update）、定向派单（assign）与级联终止（cascade-terminate）；`PolicyEngine` 强制执行工作区路径沙箱、符号链接/敏感点文件拦截与严格的权限单调衰减（`child <= parent`）。
 - **默认关闭的 HITL 安全闸门（`interrupt()` + `Command(resume=...)`）**：可写子 Agent 派生与所有外部副作用工单（创建 GitHub Issue、调用 CLI 编码 Agent、白名单本地工具、MCP 工具）均在 SQLite（`AsyncSqliteSaver`）中持久化挂起并展示预览，等待人类批准、编辑或驳回；未显式批准项默认 `REJECT`。
 - **双层混合执行架构**：顶层 LangGraph 节点负责推理、审计与工单编排；可插拔 Layer-2 **执行适配器**（`ExecPlanExport`、`GitHubIssue`、`CliAgent`、`LocalTool`、`MCP`）负责安全执行（禁用 `shell=True`）。
-- **零 API Key 宿主 Agent MCP 模式（17 个工具）**：通过 `FastMCP`（`vg mcp`）直接挂载到现有编码 Agent（Antigravity、Claude Code、Codex），提供 9 个 v0.2 `vg_*` 控制面工具并完整保留 8 个 v0.1 `venturegraph_*` 工具，无需额外配置大模型 API Key。
+- **零 API Key 宿主 Agent MCP 模式（17 个工具）**：通过 `FastMCP`（`atg mcp`）直接挂载到现有编码 Agent（Antigravity、Claude Code、Codex），提供 9 个 v0.2 `atg_*` 控制面工具并完整保留 8 个 Solo Founder 预设 `atg_portfolio_*` 工具，无需额外配置大模型 API Key。
 - **模型无关 + 零 Key 离线演示**：基于 LangChain `init_chat_model` 支持 `fast` / `reasoning` / `worker` 分级模型路由（OpenAI、DeepSeek、Anthropic、Gemini 及 OpenAI 兼容接口），并内置零 API Key 的确定性 `--demo` 离线演示。
 - **严格的开源/隐私隔离**：个人工程路径、配置、SQLite 状态与凭证严格留在 gitignored 的 `.local/` 目录（由 `tests/test_privacy_guard.py` 强制守护）。
 
@@ -36,7 +36,7 @@ VentureGraph 基于原生 **LangChain / LangGraph** 原语解决这些问题：
 
 ### 自主控制面运行时（`v0.2.0` — `main` 分支已上线，见[完整架构蓝图](./docs/ARCHITECTURE_V0.2.zh-CN.md)）
 
-`src/venturegraph/graph/orchestrator_graph.py` 基于原生 LangGraph 原语（`StateGraph`、`Send`、`Command`、`interrupt`、`AsyncSqliteSaver`）实现了提示词驱动的分层反馈闭环：
+`src/agentteamgraph/graph/orchestrator_graph.py` 基于原生 LangGraph 原语（`StateGraph`、`Send`、`Command`、`interrupt`、`AsyncSqliteSaver`）实现了提示词驱动的分层反馈闭环：
 
 ```mermaid
 flowchart LR
@@ -56,7 +56,7 @@ flowchart LR
     Report --> END(["END"])
 ```
 
-`v0.1.0` 的独立开发者多仓库工作流（`venture_ceo` 图、Track Packs、`vg demo` / `vg init` / `vg plan` 命令与 `venturegraph_*` MCP 工具）已完整保留兼容；其预设已迁移至 `src/venturegraph/presets/solo_founder/`，与全新的声明式预设 `software_delivery` 和 `research_team` 并列提供。
+`v0.1.0` 的独立开发者多仓库工作流（`solo_founder_ceo` 图、Track Packs、`atg demo` / `atg init` / `atg plan` 命令与 `atg_portfolio_*` MCP 工具）已完整保留兼容；其预设已迁移至 `src/agentteamgraph/presets/solo_founder/`，与全新的声明式预设 `software_delivery` 和 `research_team` 并列提供。
 
 ---
 
@@ -65,8 +65,8 @@ flowchart LR
 环境要求：**Python 3.11+** 与 [`uv`](https://docs.astral.sh/uv/)。
 
 ```bash
-git clone https://github.com/superlinjingxiang/VentureGraph.git
-cd VentureGraph
+git clone https://github.com/superlinjingxiang/AgentTeamGraph.git
+cd AgentTeamGraph
 uv sync --extra dev
 ```
 
@@ -76,10 +76,10 @@ uv sync --extra dev
 
 ```bash
 # 1. 查看内置 v0.2 领域预设
-uv run vg mission presets
+uv run atg mission presets
 
 # 2. 编译提示词并初始化任务、顶层主管与预设子 Agent（去掉 --demo 即可使用实时 LLM）
-uv run vg mission init \
+uv run atg mission init \
   --prompt "Act as Tech Lead and audit this repo for architecture and test gaps" \
   --workspace . \
   --preset software_delivery \
@@ -87,60 +87,60 @@ uv run vg mission init \
   --demo
 
 # 3. 查看当前托管的 Agent 层级树（替换为上一步输出的 mission_id）
-uv run vg agent list --mission <mission_id> --demo
+uv run atg agent list --mission <mission_id> --demo
 
 # 4. 运行 LangGraph 有界自主反馈闭环
-uv run vg mission run <mission_id> --demo
+uv run atg mission run <mission_id> --demo
 
 # 5. 查看顶层执行报告、每轮验收结论与子 Agent 反馈
-uv run vg mission report <mission_id> --demo
+uv run atg mission report <mission_id> --demo
 ```
 
-更多运行时管理命令：`vg mission list`、`vg agent spawn`、`vg agent update`、`vg agent assign` 与 `vg agent terminate`（支持 `--cascade/--no-cascade` 级联终止）。
+更多运行时管理命令：`atg mission list`、`atg agent spawn`、`atg agent update`、`atg agent assign` 与 `atg agent terminate`（支持 `--cascade/--no-cascade` 级联终止）。可通过 `ATG_*` 环境变量配置运行模式、数据目录和分级模型（见 `.env.example`）。
 
 ### 模式 B（编码 Agent 推荐）：零 API Key MCP 宿主模式
 
-在 MCP 宿主配置中注册 `vg mcp`（Antigravity / Claude Code / Codex，例如 `~/.gemini/config/mcp_config.json`），直接由宿主 Agent 驱动 VentureGraph，无需额外大模型 API Key：
+在 MCP 宿主配置中注册 `atg mcp`（Antigravity / Claude Code / Codex，例如 `~/.gemini/config/mcp_config.json`），直接由宿主 Agent 驱动 AgentTeamGraph，无需额外大模型 API Key：
 
 ```json
 {
   "mcpServers": {
-    "venturegraph-ceo": {
-      "command": "/path/to/VentureGraph/.venv/bin/vg",
-      "args": ["mcp", "--root", "/path/to/VentureGraph"]
+    "agentteamgraph": {
+      "command": "/path/to/AgentTeamGraph/.venv/bin/atg",
+      "args": ["mcp", "--root", "/path/to/AgentTeamGraph"]
     }
   }
 }
 ```
 
-**`v0.2.0` 控制面 MCP 工具（9 个 `vg_*` 工具）**：
-- 任务编排：`vg_init_mission`、`vg_run_mission`、`vg_resume_approval`、`vg_get_mission_report`
-- 运行时 Agent 管理：`vg_spawn_agent`、`vg_list_agents`、`vg_update_agent`、`vg_terminate_agent`、`vg_assign_task`
+**`v0.2.0` 控制面 MCP 工具（9 个 `atg_*` 工具）**：
+- 任务编排：`atg_init_mission`、`atg_run_mission`、`atg_resume_approval`、`atg_get_mission_report`
+- 运行时 Agent 管理：`atg_spawn_agent`、`atg_list_agents`、`atg_update_agent`、`atg_terminate_agent`、`atg_assign_task`
 
-**完整保留的 `v0.1` 兼容 MCP 工具（8 个 `venturegraph_*` 工具）**：
-- `venturegraph_overview`、`venturegraph_scan_portfolio`、`venturegraph_run_ceo_graph`、`venturegraph_resume_approval`、`venturegraph_save_executive_plan`、`venturegraph_dispatch_work_order`、`venturegraph_log_revenue`、`venturegraph_list_packs`（可配合 `.agents/skills/venturegraph-ceo/SKILL.md` 使用）。
+**Solo Founder 预设 MCP 工具（8 个 `atg_portfolio_*` 工具）**：
+- `atg_portfolio_overview`、`atg_portfolio_scan`、`atg_portfolio_run_ceo_graph`、`atg_portfolio_resume_approval`、`atg_portfolio_save_plan`、`atg_portfolio_dispatch_work_order`、`atg_portfolio_log_revenue`、`atg_portfolio_list_packs`（可配合 `.agents/skills/agentteamgraph/SKILL.md` 使用）。
 
-### 模式 C：REST API、Web 指挥中心与保留的 `v0.1` 组合管理 CLI
+### 模式 C：REST API、Web 指挥中心与 Solo Founder 组合管理 CLI
 
 ```bash
-# 运行完整保留的 v0.1 离线演示（无需任何 API Key）
-uv run vg demo
+# 运行完整保留的独立开发者离线演示（无需任何 API Key）
+uv run atg demo
 
 # 或将个人 GitHub 仓库初始化到 gitignored 的 .local/portfolio.yaml
-uv run vg init --from-github <your-github-username> --target 30000 --currency CNY --hours 20
-uv run vg scan     # 扫描仓库健康度、AGENTS.md / TASKS.md 进度与工程信号
-uv run vg plan     # 运行 v0.1 顶层决策图并交互式审批工单
+uv run atg init --from-github <your-github-username> --target 30000 --currency CNY --hours 20
+uv run atg scan     # 扫描仓库健康度、AGENTS.md / TASKS.md 进度与工程信号
+uv run atg plan     # 运行独立开发者顶层决策图并交互式审批工单
 
 # 启动 FastAPI（含 v0.2 /api/missions、/api/agents、/api/presets、/api/approvals/{thread_id}/resume）与 Web UI
 cd web && npm install && npm run build && cd ..
-uv run vg serve --demo
+uv run atg serve --demo
 ```
 
 ---
 
 ## LangGraph Studio 与 `agent-chat-ui` 兼容
 
-`langgraph.json` 已导出 v0.2 主控制面图 `mission_orchestrator`，以及 v0.1 的 `venture_ceo` 与各专职子图（`content_media_pack`、`quant_research_pack`、`opportunity_discovery_pack`）：
+`langgraph.json` 已导出 v0.2 主控制面图 `mission_orchestrator`，以及 Solo Founder 预设图 `solo_founder_ceo` 与各专职子图（`content_media_pack`、`quant_research_pack`、`opportunity_discovery_pack`）：
 
 ```bash
 uv sync --extra studio
@@ -165,17 +165,17 @@ uv run langgraph dev
 
 | 版本 | 核心目标 | 状态 |
 | --- | --- | --- |
-| **v0.1.0** | LangGraph `StateGraph` + `Send()` + `interrupt()` HITL、5 类 Layer-2 适配器、零 Key `FastMCP`（8 个 `venturegraph_*` 工具）、Web UI、Solo Founder 参考预设 | 已实现 |
-| **v0.2.0** | 通用 `MissionSpec` & `AgentSpec`、`PolicyEngine`（路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时派生/更新/级联终止）、`orchestrator_graph.py` 有界自主反馈闭环、`LocalWorkspaceScanner`、声明式 `software_delivery` & `research_team` 及迁移后的 `solo_founder` 预设、`vg mission` / `vg agent` CLI、9 个 `vg_*` MCP 工具，以及 v0.2 REST API + HITL 审批恢复（[架构蓝图](./docs/ARCHITECTURE_V0.2.zh-CN.md)） | 已实现 |
+| **v0.1.0** | LangGraph `StateGraph` + `Send()` + `interrupt()` HITL、5 类 Layer-2 适配器、零 Key `FastMCP`（8 个 `atg_portfolio_*` 工具）、Web UI、Solo Founder 参考预设 | 已实现 |
+| **v0.2.0** | 通用 `MissionSpec` & `AgentSpec`、`PolicyEngine`（路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时派生/更新/级联终止）、`orchestrator_graph.py` 有界自主反馈闭环、`LocalWorkspaceScanner`、声明式 `software_delivery` & `research_team` 及迁移后的 `solo_founder` 预设、`atg mission` / `atg agent` CLI、9 个 `atg_*` MCP 工具，以及 v0.2 REST API + HITL 审批恢复（[架构蓝图](./docs/ARCHITECTURE_V0.2.zh-CN.md)） | 已实现 |
 | **v0.3.0** | Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨 | 规划中 |
 
 ---
 
 ## 扩展开发
 
-- **新增声明式预设（Preset）**：在 `src/venturegraph/presets/<your_preset>/preset.yaml` 中声明顶层角色、工作区访问模式与默认专职子 Agent 模板。
-- **新增专职子图（Track Pack）**：在 `src/venturegraph/packs/<your_pack>/graph.py` 实现 `TrackPack` 并注册到 `PackRegistry`。
-- **新增执行适配器（Worker Adapter）**：继承 `src/venturegraph/adapters/` 下的 `BaseWorkerAdapter`，实现 `validate()`、`preview()` 与 `execute()`。
+- **新增声明式预设（Preset）**：在 `src/agentteamgraph/presets/<your_preset>/preset.yaml` 中声明顶层角色、工作区访问模式与默认专职子 Agent 模板。
+- **新增专职子图（Track Pack）**：在 `src/agentteamgraph/packs/<your_pack>/graph.py` 实现 `TrackPack` 并注册到 `PackRegistry`。
+- **新增执行适配器（Worker Adapter）**：继承 `src/agentteamgraph/adapters/` 下的 `BaseWorkerAdapter`，实现 `validate()`、`preview()` 与 `execute()`。
 
 详见 [CONTRIBUTING.md](./CONTRIBUTING.md) 与 [docs/ARCHITECTURE_V0.2.zh-CN.md](./docs/ARCHITECTURE_V0.2.zh-CN.md)。
 

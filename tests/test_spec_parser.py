@@ -1,6 +1,6 @@
 """Tests for TASKS.md / checklist spec parsing and repository signal extraction."""
 
-from venturegraph.scanners.spec_parser import detect_repo_signals, parse_tasks_markdown
+from agentteamgraph.scanners.spec_parser import detect_repo_signals, parse_tasks_markdown
 
 
 def test_parse_heading_and_checklist_tasks() -> None:

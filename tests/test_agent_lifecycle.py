@@ -8,16 +8,16 @@ from typing import Any
 
 import pytest
 
-from venturegraph.agents import (
+from agentteamgraph.agents import (
     AgentManagerService,
     PromptSubAgentRunner,
     build_preset_agents,
     list_presets,
     load_preset,
 )
-from venturegraph.core.config import RuntimeSettings
-from venturegraph.core.policy import PolicyEngine, PolicyViolation
-from venturegraph.core.schemas import (
+from agentteamgraph.core.config import RuntimeSettings
+from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
+from agentteamgraph.core.schemas import (
     AdapterType,
     AgentAssignment,
     AgentSpec,
@@ -25,9 +25,9 @@ from venturegraph.core.schemas import (
     MissionSpec,
     RiskLevel,
 )
-from venturegraph.graph.runtime import VentureRuntime
-from venturegraph.scanners.local_scanner import LocalWorkspaceScanner
-from venturegraph.storage.app_store import AppStore
+from agentteamgraph.graph.runtime import AgentTeamRuntime
+from agentteamgraph.scanners.local_scanner import LocalWorkspaceScanner
+from agentteamgraph.storage.app_store import AppStore
 
 
 def _create_sample_project(tmp_path: Path) -> Path:
@@ -310,8 +310,8 @@ async def test_prompt_runner_sandbox_offline_and_timeout(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_runtime_init_mission_and_assign_task_end_to_end(tmp_path: Path) -> None:
     proj = _create_sample_project(tmp_path)
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     init_res = await rt.init_mission(
         prompt="Audit billing service",

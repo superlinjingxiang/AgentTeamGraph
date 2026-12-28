@@ -4,18 +4,18 @@ from pathlib import Path
 
 import pytest
 
-from venturegraph.core.config import RuntimeSettings
-from venturegraph.core.schemas import ApprovalAction, ApprovalDecision, WorkOrderStatus
-from venturegraph.graph.runtime import VentureRuntime
+from agentteamgraph.core.config import RuntimeSettings
+from agentteamgraph.core.schemas import ApprovalAction, ApprovalDecision, WorkOrderStatus
+from agentteamgraph.graph.runtime import AgentTeamRuntime
 
 
 @pytest.mark.asyncio
 async def test_ceo_graph_interrupt_and_resume_lifecycle(tmp_path: Path) -> None:
     settings = RuntimeSettings(
-        venture_mode="demo",
-        venture_data_dir=str(tmp_path / ".local"),
+        atg_mode="demo",
+        atg_data_dir=str(tmp_path / ".local"),
     )
-    runtime = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    runtime = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     # Phase 1: Run graph -> must fan out across 3 packs and pause cleanly at HITL interrupt()
     start_res = await runtime.start_plan_run(dry_run=False)
@@ -45,7 +45,7 @@ async def test_ceo_graph_interrupt_and_resume_lifecycle(tmp_path: Path) -> None:
     resumed = await runtime.resume_plan_run(thread_id=thread_id, decisions=decisions)
     assert resumed["status"] == "completed"
     assert resumed["plan"] is not None
-    assert "# VentureGraph Executive Brief" in resumed["plan"]["markdown_brief"]
+    assert "# AgentTeamGraph Executive Brief" in resumed["plan"]["markdown_brief"]
 
     # Exactly 1 order dispatched, others rejected
     assert len(resumed["dispatch_results"]) == 1

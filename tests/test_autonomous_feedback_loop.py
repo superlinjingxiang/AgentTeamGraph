@@ -8,10 +8,10 @@ from typing import Any
 
 import pytest
 
-from venturegraph.agents.prompt_runner import PromptSubAgentRunner
-from venturegraph.core.config import RuntimeSettings
-from venturegraph.core.policy import PolicyEngine, PolicyViolation
-from venturegraph.core.schemas import (
+from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
+from agentteamgraph.core.config import RuntimeSettings
+from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
+from agentteamgraph.core.schemas import (
     AdapterType,
     AgentAssignment,
     AgentFeedback,
@@ -25,8 +25,8 @@ from venturegraph.core.schemas import (
     WorkOrder,
     WorkOrderStatus,
 )
-from venturegraph.graph.orchestrator_graph import build_mission_graph, mission_studio_graph
-from venturegraph.graph.runtime import VentureRuntime, open_checkpointer
+from agentteamgraph.graph.orchestrator_graph import build_mission_graph, mission_studio_graph
+from agentteamgraph.graph.runtime import AgentTeamRuntime, open_checkpointer
 
 
 def _make_local_repo(tmp_path: Path) -> Path:
@@ -42,8 +42,8 @@ def _make_local_repo(tmp_path: Path) -> Path:
 @pytest.mark.asyncio
 async def test_offline_demo_mission_converges_and_writes_report(tmp_path: Path) -> None:
     repo = _make_local_repo(tmp_path)
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     init_res = await rt.init_mission(
         prompt="Audit sample_app architecture, tests, and release readiness.",
@@ -62,7 +62,7 @@ async def test_offline_demo_mission_converges_and_writes_report(tmp_path: Path) 
     assert len(run_res["feedbacks"]) == 3
     assert run_res["verdicts"][-1]["decision"] == "converge"
     assert run_res["report_path"] and Path(run_res["report_path"]).is_file()
-    assert "# VentureGraph Mission Report:" in Path(run_res["report_path"]).read_text(
+    assert "# AgentTeamGraph Mission Report:" in Path(run_res["report_path"]).read_text(
         encoding="utf-8"
     )
 
@@ -72,7 +72,7 @@ async def test_offline_demo_mission_converges_and_writes_report(tmp_path: Path) 
     assert len(report["rounds"]) == 1
     assert report["latest_verdict"]["decision"] == "converge"
     assert len(report["assignments"]) == 3
-    assert report["markdown_report"].startswith("# VentureGraph Mission Report:")
+    assert report["markdown_report"].startswith("# AgentTeamGraph Mission Report:")
 
 
 @pytest.mark.asyncio
@@ -80,8 +80,8 @@ async def test_write_spawn_triggers_hitl_interrupt_and_resume_approve_and_reject
     tmp_path: Path,
 ) -> None:
     repo = _make_local_repo(tmp_path)
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     # --- Path A: Approve write-capable spawn via Command(resume=...) ---
     init_a = await rt.init_mission(
@@ -158,8 +158,8 @@ async def test_write_spawn_triggers_hitl_interrupt_and_resume_approve_and_reject
 @pytest.mark.asyncio
 async def test_multi_round_feedback_convergence_and_dynamic_followup_spawn(tmp_path: Path) -> None:
     repo = _make_local_repo(tmp_path)
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     init_res = await rt.init_mission(
         prompt="Verify sample_app over multiple refinement rounds.",
@@ -242,14 +242,17 @@ async def test_multi_round_feedback_convergence_and_dynamic_followup_spawn(tmp_p
     assert verdicts[0].decision == "spawn_and_iterate"
     assert verdicts[1].decision == "converge"
     assert followup_spec.agent_id in result["agents_by_id"]
-    assert any(fb.agent_id == followup_spec.agent_id and fb.round_index == 2 for fb in result["all_feedbacks"])
+    assert any(
+        fb.agent_id == followup_spec.agent_id and fb.round_index == 2
+        for fb in result["all_feedbacks"]
+    )
 
 
 @pytest.mark.asyncio
 async def test_abort_budget_circuit_breaker_stops_at_max_rounds(tmp_path: Path) -> None:
     repo = _make_local_repo(tmp_path)
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     init_res = await rt.init_mission(
         prompt="Run bounded loop that never clears blocker.",
@@ -314,8 +317,8 @@ async def test_abort_budget_circuit_breaker_stops_at_max_rounds(tmp_path: Path) 
 @pytest.mark.asyncio
 async def test_work_order_hitl_dispatch_and_langgraph_json_export(tmp_path: Path) -> None:
     repo = _make_local_repo(tmp_path)
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     init_res = await rt.init_mission(
         prompt="Generate an executable plan artifact for sample_app.",
@@ -379,17 +382,23 @@ async def test_work_order_hitl_dispatch_and_langgraph_json_export(tmp_path: Path
     )
     graphs: dict[str, Any] = lg_json["graphs"]
     assert "mission_orchestrator" in graphs
-    assert graphs["mission_orchestrator"] == "./src/venturegraph/graph/orchestrator_graph.py:mission_studio_graph"
-    assert {"venture_ceo", "content_media_pack", "quant_research_pack", "opportunity_discovery_pack"}.issubset(
-        graphs.keys()
+    assert (
+        graphs["mission_orchestrator"]
+        == "./src/agentteamgraph/graph/orchestrator_graph.py:mission_studio_graph"
     )
+    assert {
+        "solo_founder_ceo",
+        "content_media_pack",
+        "quant_research_pack",
+        "opportunity_discovery_pack",
+    }.issubset(graphs.keys())
     assert mission_studio_graph is not None
 
 
 @pytest.mark.asyncio
 async def test_empty_workspace_work_order_path_and_orphan_spawn_fail_closed(tmp_path: Path) -> None:
-    settings = RuntimeSettings(venture_mode="demo", venture_data_dir=str(tmp_path / ".local"))
-    rt = VentureRuntime(settings=settings, demo=True, root_dir=tmp_path)
+    settings = RuntimeSettings(atg_mode="demo", atg_data_dir=str(tmp_path / ".local"))
+    rt = AgentTeamRuntime(settings=settings, demo=True, root_dir=tmp_path)
 
     # 1. Mission with NO mounted workspaces must fail closed on WorkOrders carrying path payloads
     init_res = await rt.init_mission(

@@ -1,4 +1,4 @@
-# Contributing to VentureGraph
+# Contributing to AgentTeamGraph
 
 We welcome community **Track Packs**, **Worker Adapters**, scanner parsers, and UI improvements!
 
@@ -21,10 +21,10 @@ npm run build
 
 ## Adding a New Track Pack
 
-1. Create `src/venturegraph/packs/<pack_id>/graph.py`.
+1. Create `src/agentteamgraph/packs/<pack_id>/graph.py`.
 2. Build a compiled LangGraph `StateGraph(TrackPackState)` that returns `diagnosis: TrackDiagnosis` and `work_orders: list[WorkOrder]`.
-3. Register the pack in `src/venturegraph/packs/registry.py` and optionally expose it in `langgraph.json`.
-4. Add deterministic offline fallback logic so `vg demo` and unit tests work with zero API keys.
+3. Register the pack in `src/agentteamgraph/packs/registry.py` and optionally expose it in `langgraph.json`.
+4. Add deterministic offline fallback logic so `atg demo` and unit tests work with zero API keys.
 
 ## Privacy & Safety Rules
 

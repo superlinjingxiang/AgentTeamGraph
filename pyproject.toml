@@ -3,13 +3,13 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "venturegraph"
+name = "agentteamgraph"
 version = "0.2.0"
 description = "LangGraph hierarchical multi-agent control plane — prompt-driven executive orchestration, HITL approvals, pluggable adapters & zero-API-key MCP mode"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "VentureGraph Contributors" }]
+authors = [{ name = "AgentTeamGraph Contributors" }]
 keywords = ["langgraph", "langchain", "multi-agent", "ai-agents", "mcp", "agent-orchestration", "human-in-the-loop"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -58,10 +58,10 @@ dev = [
 ]
 
 [project.scripts]
-vg = "venturegraph.cli.main:app"
+atg = "agentteamgraph.cli.main:app"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/venturegraph"]
+packages = ["src/agentteamgraph"]
 
 [tool.ruff]
 target-version = "py311"

@@ -1,5 +1,5 @@
 # Open-Source Demo Portfolio Configuration (Fictional Solo Founder Example)
-# Copy to .local/portfolio.yaml or run `vg init --from-github <username>` to generate your private profile.
+# Copy to .local/portfolio.yaml or run `atg init --from-github <username>` to generate your private profile.
 
 founder_name: "Demo Solo Builder"
 timezone: "Asia/Shanghai"

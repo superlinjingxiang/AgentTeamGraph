@@ -10,11 +10,11 @@ from typing import Any
 import pytest
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from venturegraph.core.config import RuntimeSettings
-from venturegraph.core.llm import ModelRouter
-from venturegraph.core.policy import PolicyEngine, PolicyViolation
-from venturegraph.core.prompt_compiler import compile_mission_manifest
-from venturegraph.core.schemas import (
+from agentteamgraph.core.config import RuntimeSettings
+from agentteamgraph.core.llm import ModelRouter
+from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
+from agentteamgraph.core.prompt_compiler import compile_mission_manifest
+from agentteamgraph.core.schemas import (
     AdaptersConfig,
     AdapterType,
     AgentAssignment,
@@ -35,8 +35,8 @@ from venturegraph.core.schemas import (
     WorkspaceAccessMode,
     WorkspaceMount,
 )
-from venturegraph.graph.runtime import _ALLOWED_MSGPACK_MODULES
-from venturegraph.storage.app_store import AppStore
+from agentteamgraph.graph.runtime import _ALLOWED_MSGPACK_MODULES
+from agentteamgraph.storage.app_store import AppStore
 
 
 def _make_workspace_and_mission(
@@ -159,7 +159,10 @@ def test_path_traversal_and_outside_root_rejected(tmp_path: Path) -> None:
 
     engine = PolicyEngine()
     # Valid relative & absolute paths inside workspace pass
-    assert engine.resolve_workspace_path("src/api/app.py", ws) == (repo_root / "src" / "api" / "app.py").resolve()
+    assert (
+        engine.resolve_workspace_path("src/api/app.py", ws)
+        == (repo_root / "src" / "api" / "app.py").resolve()
+    )
     assert engine.resolve_workspace_path(repo_root / "tests", ws) == (repo_root / "tests").resolve()
 
     # Relative `..` traversal escaping workspace
@@ -178,7 +181,9 @@ def test_path_traversal_and_outside_root_rejected(tmp_path: Path) -> None:
         engine.resolve_workspace_path(outside, ws)
 
 
-def test_symlink_escape_outside_root_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_symlink_escape_outside_root_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo_root, ws, _, _ = _make_workspace_and_mission(tmp_path)
     outside_dir = tmp_path / "outside_secrets"
     outside_dir.mkdir()
@@ -372,7 +377,10 @@ def test_validate_update_forbids_privilege_escalation_and_allows_narrowing(tmp_p
     # Risk escalation rejected even though parent has WRITE_LOW
     with pytest.raises(PolicyViolation, match="Privilege escalation"):
         engine.validate_update(
-            mission, root, existing, existing.model_copy(update={"risk_ceiling": RiskLevel.WRITE_LOW})
+            mission,
+            root,
+            existing,
+            existing.model_copy(update={"risk_ceiling": RiskLevel.WRITE_LOW}),
         )
 
     # Adapter escalation rejected even though parent has GITHUB_ISSUE
@@ -577,7 +585,7 @@ async def test_compile_mission_manifest_offline_and_live_router(tmp_path: Path) 
         "Deep audit of service_a",
         [str(proj_a)],
         executive_role="Explicit Chief Auditor",
-        router=_FakeLiveRouter(settings=RuntimeSettings(venture_mode="demo")),
+        router=_FakeLiveRouter(settings=RuntimeSettings(atg_mode="demo")),
         demo=False,
     )
     assert called is True

@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from venturegraph.adapters.registry import AdapterRegistry
-from venturegraph.core.config import load_portfolio_config
-from venturegraph.core.schemas import AdapterType, WorkOrder, WorkOrderStatus
+from agentteamgraph.adapters.registry import AdapterRegistry
+from agentteamgraph.core.config import load_portfolio_config
+from agentteamgraph.core.schemas import AdapterType, WorkOrder, WorkOrderStatus
 
 
 @pytest.mark.asyncio
