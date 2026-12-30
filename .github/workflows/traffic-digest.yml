@@ -1,9 +1,7 @@
 name: Daily Traffic & Activity Digest
 
 on:
-  schedule:
-    # Runs daily at 01:00 UTC (09:00 Asia/Shanghai)
-    - cron: "0 1 * * *"
+  # Scheduled digest retired: use GitHub Insights > Traffic instead.
   workflow_dispatch:
     inputs:
       force_send:
@@ -17,7 +15,8 @@ permissions:
 
 jobs:
   traffic-digest:
-    if: github.repository == 'superlinjingxiang/AgentTeamGraph'
+    # Disabled intentionally; no collection, email, cache or artifact on manual dispatch.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
