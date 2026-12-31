@@ -372,3 +372,37 @@ async def test_experiments_api_and_mcp_dry_run_preview(tmp_path: Path) -> None:
         else str(mcp_raw)
     )
     assert "80.0" in payload_str
+
+
+def test_codex_windows_workspace_write_enables_unelevated_sandbox(tmp_path: Path) -> None:
+    from agentteamgraph.adapters.cli_agent import build_cli_invocation
+    from agentteamgraph.core.schemas import DEFAULT_CODEX_ARGS_TEMPLATE, RiskLevel
+
+    win_write = build_cli_invocation(
+        cmd_name="codex",
+        args_template=DEFAULT_CODEX_ARGS_TEMPLATE,
+        working_dir=tmp_path,
+        risk_level=RiskLevel.WRITE_LOW,
+        platform_name="nt",
+    )
+    assert "-c" in win_write.args
+    assert 'windows.sandbox="unelevated"' in win_write.args
+    assert win_write.args[-1] == "-"
+
+    win_ro = build_cli_invocation(
+        cmd_name="codex",
+        args_template=DEFAULT_CODEX_ARGS_TEMPLATE,
+        working_dir=tmp_path,
+        risk_level=RiskLevel.READ_ONLY,
+        platform_name="nt",
+    )
+    assert 'windows.sandbox="unelevated"' not in win_ro.args
+
+    posix_write = build_cli_invocation(
+        cmd_name="codex",
+        args_template=DEFAULT_CODEX_ARGS_TEMPLATE,
+        working_dir=tmp_path,
+        risk_level=RiskLevel.WRITE_LOW,
+        platform_name="posix",
+    )
+    assert 'windows.sandbox="unelevated"' not in posix_write.args

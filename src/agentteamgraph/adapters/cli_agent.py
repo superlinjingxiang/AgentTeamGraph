@@ -102,6 +102,7 @@ def build_cli_invocation(
     output_schema_file: Path | None = None,
     model: str | None = None,
     extra_codex_args: Sequence[str] = (),
+    platform_name: str | None = None,
 ) -> CliInvocationSpec:
     """Build a shell-free CLI agent argv, sandbox mode, and stdin plan."""
     normalized_template = normalize_cli_args_template(cmd_name, args_template)
@@ -139,6 +140,18 @@ def build_cli_invocation(
         if current and current[-1] == "-":
             return [*current[:-1], *extra, "-"]
         return [*current, *extra]
+
+    # On Windows, `--ignore-user-config` also skips `~/.codex/config.toml`'s `windows.sandbox`
+    # setting, causing Codex CLI to silently downgrade `workspace-write` to `read-only`.
+    # Explicitly enable the documented unelevated Windows sandbox for writable workspaces.
+    eff_platform = platform_name if platform_name is not None else os.name
+    if (
+        is_codex_command(cmd_name)
+        and eff_platform == "nt"
+        and sandbox == "workspace-write"
+        and not any("windows.sandbox" in tok for tok in args)
+    ):
+        args = _insert_before_stdin(args, ("-c", 'windows.sandbox="unelevated"'))
 
     # Inject `-m <model>` and `--output-schema` cleanly before stdin `-` for Codex exec when requested.
     if (
