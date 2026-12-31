@@ -51,6 +51,19 @@ profiles:
     allowed_receive_ids:
       - oc_example_chat_id
 
+  # 4b. Local authenticated Feishu/Lark CLI (`lark-cli`, zero secrets in .env!)
+  - id: feishu_local_cli
+    kind: feishu
+    description: Reuse local authenticated lark-cli session (user or bot identity)
+    enabled: false
+    mode: cli
+    cli_binary: lark-cli
+    cli_identity: auto
+    default_receive_id_type: chat_id
+    default_receive_id: oc_example_chat_id
+    allowed_receive_ids:
+      - oc_example_chat_id
+
   # 5. Self-Hosted GitLab Instance (strict project allowlist)
   - id: gitlab_internal
     kind: gitlab

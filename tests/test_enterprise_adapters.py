@@ -376,3 +376,133 @@ def test_feishu_inbound_approval_webhook_end_to_end(
         res_dup = client.post("/api/webhooks/feishu/card-action", json=callback_body)
         assert res_dup.status_code == 200
         assert res_dup.json()["status"] == "duplicate_ignored"
+
+
+@pytest.mark.asyncio
+async def test_feishu_cli_mode_validation_health_check_and_ok_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import agentteamgraph.adapters.feishu as feishu_mod
+    from agentteamgraph.adapters.subprocess_base import BaseSubprocessAdapter, ProcessRunResult
+
+    profile = FeishuIntegrationProfile(
+        id="feishu_cli",
+        mode="cli",
+        cli_binary="lark-cli",
+        cli_identity="bot",
+        default_receive_id_type="open_id",
+        default_receive_id="ou_allowed_user",
+        allowed_receive_ids=["ou_allowed_user"],
+    )
+    ctx = AdapterExecutionContext(
+        artifacts_dir=tmp_path,
+        dry_run=False,
+        integrations=IntegrationRegistry([profile]),
+    )
+    adapter = FeishuAdapter()
+
+    monkeypatch.setattr(feishu_mod.shutil, "which", lambda _name: "/usr/local/bin/lark-cli")
+
+    calls: list[tuple[list[str], bytes | None]] = []
+
+    async def _fake_run(
+        executable: str,
+        args: list[str],
+        *,
+        cwd: str | Path | None = None,
+        timeout_seconds: int = 120,
+        input_data: bytes | None = None,
+        artifacts_dir: Path | None = None,
+        log_subdir: str = "tool_logs",
+        log_filename: str | None = None,
+    ) -> ProcessRunResult:
+        calls.append((args, input_data))
+        if args[:2] == ["auth", "status"]:
+            return ProcessRunResult(
+                returncode=0,
+                stdout=json.dumps(
+                    {
+                        "brand": "feishu",
+                        "identities": {
+                            "bot": {"available": True},
+                            "user": {"available": True, "scope": "secret_scope_should_not_leak"},
+                        },
+                    }
+                ),
+            )
+        if "--dry-run" in args:
+            return ProcessRunResult(
+                returncode=0,
+                stdout=json.dumps({"ok": True, "identity": "bot", "dry_run": True, "data": {}}),
+            )
+        # First live call returns legacy `code: 0` WITHOUT `ok: true` -> MUST fail!
+        if input_data and b"bad-envelope" in input_data:
+            return ProcessRunResult(
+                returncode=0,
+                stdout=json.dumps({"code": 0, "msg": "legacy-not-ok"}),
+            )
+        return ProcessRunResult(
+            returncode=0,
+            stdout=json.dumps(
+                {"ok": True, "identity": "bot", "data": {"message_id": "om_cli_999"}}
+            ),
+        )
+
+    monkeypatch.setattr(BaseSubprocessAdapter, "_run_subprocess", staticmethod(_fake_run))
+
+    # 1. Health check succeeds without leaking scopes
+    hc = await adapter.health_check(ctx, profile_id="feishu_cli")
+    assert hc.healthy is True
+    assert "secret_scope_should_not_leak" not in json.dumps(hc.model_dump())
+
+    # 2. Allowlist blocks unauthorized receive_id
+    wo_bad_user = WorkOrder(
+        track_id="qa",
+        repo_name="demo",
+        title="Blocked DM",
+        objective="Should fail allowlist",
+        adapter_type=AdapterType.FEISHU,
+        integration_profile_id="feishu_cli",
+        payload={"action": "send_message", "receive_id": "ou_other"},
+    )
+    res_blocked = await adapter.execute(wo_bad_user, ctx)
+    assert res_blocked.status == WorkOrderStatus.FAILED
+    assert "allowed_receive_ids" in res_blocked.summary
+
+    # 3. Dry-run passes `--dry-run` + stdin `--markdown -` + `--as bot`
+    wo_ok = WorkOrder(
+        track_id="qa",
+        repo_name="demo",
+        title="CLI Smoke",
+        objective="Test CLI dry-run",
+        adapter_type=AdapterType.FEISHU,
+        integration_profile_id="feishu_cli",
+        payload={"action": "send_message", "message": "Hello from ATG"},
+    )
+    res_dry = await adapter.execute(wo_ok, ctx.model_copy(update={"dry_run": True}))
+    assert res_dry.status == WorkOrderStatus.EXECUTED
+    assert res_dry.dry_run is True
+    dry_args, dry_stdin = calls[-1]
+    assert "--dry-run" in dry_args
+    assert "--as" in dry_args and "bot" in dry_args
+    assert "--markdown" in dry_args and "-" in dry_args
+    assert dry_stdin == b"Hello from ATG"
+
+    # 4. Exit 0 with `code: 0` (missing `ok: true`) MUST be treated as FAILED
+    wo_legacy = WorkOrder(
+        track_id="qa",
+        repo_name="demo",
+        title="Bad Envelope",
+        objective="Verify strict ok==true check",
+        adapter_type=AdapterType.FEISHU,
+        integration_profile_id="feishu_cli",
+        payload={"action": "send_message", "message": "bad-envelope"},
+    )
+    res_legacy = await adapter.execute(wo_legacy, ctx)
+    assert res_legacy.status == WorkOrderStatus.FAILED
+
+    # 5. Live call with `ok: true` succeeds and captures message_id
+    res_live = await adapter.execute(wo_ok, ctx)
+    assert res_live.status == WorkOrderStatus.EXECUTED
+    assert "om_cli_999" in res_live.summary

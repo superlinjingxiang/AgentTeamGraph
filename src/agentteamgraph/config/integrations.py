@@ -81,8 +81,16 @@ class FeishuIntegrationProfile(BaseIntegrationProfile):
     """Feishu / Lark notification and HITL interactive approval card integration profile."""
 
     kind: Literal["feishu"] = "feishu"
-    mode: Literal["webhook", "app"] = "webhook"
+    mode: Literal["webhook", "app", "cli"] = "webhook"
     base_url: str = "https://open.feishu.cn"
+    cli_binary: str = Field(
+        default="lark-cli",
+        description="Executable name for local authenticated Feishu/Lark CLI (`mode=cli`).",
+    )
+    cli_identity: Literal["bot", "user", "auto"] = Field(
+        default="auto",
+        description="Identity passed to `--as` when using `mode=cli` (`auto` omits `--as`).",
+    )
     webhook_url_ref: str | None = Field(
         default=None,
         description="SecretRef (e.g. `env:FEISHU_WEBHOOK_URL`) for custom bot webhook.",
@@ -105,13 +113,17 @@ class FeishuIntegrationProfile(BaseIntegrationProfile):
     )
 
     def safe_summary(self) -> dict[str, Any]:
-        return {
+        summary = {
             **super().safe_summary(),
             "mode": self.mode,
             "base_url": self.base_url,
             "default_receive_id_type": self.default_receive_id_type,
             "allowed_receive_ids_count": len(self.allowed_receive_ids),
         }
+        if self.mode == "cli":
+            summary["cli_binary"] = self.cli_binary
+            summary["cli_identity"] = self.cli_identity
+        return summary
 
 
 class GitLabIntegrationProfile(BaseIntegrationProfile):

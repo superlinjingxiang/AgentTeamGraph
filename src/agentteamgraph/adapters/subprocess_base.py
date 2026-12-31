@@ -67,6 +67,7 @@ class BaseSubprocessAdapter(BaseWorkerAdapter):
         *,
         cwd: str | Path | None = None,
         timeout_seconds: int = 120,
+        input_data: bytes | None = None,
         artifacts_dir: Path | None = None,
         log_subdir: str = "tool_logs",
         log_filename: str | None = None,
@@ -76,12 +77,13 @@ class BaseSubprocessAdapter(BaseWorkerAdapter):
             executable,
             *args,
             cwd=str(cwd) if cwd is not None else None,
+            stdin=asyncio.subprocess.PIPE if input_data is not None else None,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
         try:
             stdout_b, stderr_b = await asyncio.wait_for(
-                proc.communicate(),
+                proc.communicate(input=input_data),
                 timeout=float(timeout_seconds),
             )
         except TimeoutError:

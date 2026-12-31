@@ -447,6 +447,8 @@ class BaseHttpIntegrationAdapter(BaseWorkerAdapter, Generic[ProfileT]):
         """Return profile attribute names that must resolve cleanly for live calls."""
         mode = getattr(profile, "mode", None)
         if profile.kind == "feishu":
+            if mode == "cli":
+                return ()
             return ("webhook_url_ref",) if mode == "webhook" else ("app_id_ref", "app_secret_ref")
         if profile.kind == "gitlab":
             return ("token_ref",)
