@@ -1,30 +1,69 @@
-"""Pluggable external CLI Coding Agent adapter (Codex CLI, Claude Code, Aider) with graceful fallback."""
+"""Pluggable external CLI Coding Agent adapter (Codex CLI, Claude Code, Aider) with configurable timeout."""
 
 from __future__ import annotations
 
-import asyncio
 import shutil
 from pathlib import Path
 
-from agentteamgraph.adapters.base import BaseWorkerAdapter
+from agentteamgraph.adapters.context import AdapterExecutionContext
 from agentteamgraph.adapters.execplan_export import ExecPlanExportAdapter
+from agentteamgraph.adapters.subprocess_base import BaseSubprocessAdapter
+from agentteamgraph.config.integrations import CliAgentIntegrationProfile
 from agentteamgraph.core.schemas import (
     AdapterType,
     DispatchResult,
-    PortfolioConfig,
     WorkOrder,
     WorkOrderStatus,
 )
 
 
-class CliAgentAdapter(BaseWorkerAdapter):
+class CliAgentAdapter(BaseSubprocessAdapter):
+    """Dispatches approved coding work orders to local CLI coding agents with ExecPlan auditability."""
+
     adapter_type = AdapterType.CLI_AGENT
 
     def __init__(self) -> None:
         self._execplan = ExecPlanExportAdapter()
 
-    def preview(self, work_order: WorkOrder, config: PortfolioConfig) -> str:
-        cmd_name = str(work_order.payload.get("command") or config.adapters.cli_agent.command)
+    def _resolve_profile(
+        self,
+        work_order: WorkOrder,
+        ctx: AdapterExecutionContext,
+    ) -> CliAgentIntegrationProfile:
+        profile_id = (work_order.integration_profile_id or "").strip() or str(
+            work_order.payload.get("profile_id") or ""
+        ).strip()
+        if profile_id:
+            found = ctx.integrations.get_typed(profile_id, CliAgentIntegrationProfile)
+            if found is not None:
+                return found
+        existing = ctx.integrations.first_of_kind(CliAgentIntegrationProfile)
+        if existing is not None:
+            return existing
+        return CliAgentIntegrationProfile(
+            id="default_cli_agent",
+            timeout_seconds=ctx.settings.execution.default_cli_timeout_seconds,
+        )
+
+    def _resolve_timeout(
+        self,
+        work_order: WorkOrder,
+        profile: CliAgentIntegrationProfile,
+        ctx: AdapterExecutionContext,
+    ) -> int:
+        raw_override = work_order.payload.get("timeout_seconds")
+        requested = int(raw_override) if raw_override is not None else profile.timeout_seconds
+        max_allowed = ctx.settings.execution.max_cli_timeout_seconds
+        return max(30, min(requested, max_allowed))
+
+    def _build_preview(
+        self,
+        work_order: WorkOrder,
+        ctx: AdapterExecutionContext,
+    ) -> str:
+        profile = self._resolve_profile(work_order, ctx)
+        cmd_name = str(work_order.payload.get("command") or profile.command)
+        timeout = self._resolve_timeout(work_order, profile, ctx)
         installed = shutil.which(cmd_name)
         status = (
             f"installed at {installed}"
@@ -33,37 +72,66 @@ class CliAgentAdapter(BaseWorkerAdapter):
         )
         return (
             f"[CLI Agent: {cmd_name}] Target repo `{work_order.repo_name}` | "
-            f"Binary status: {status}."
+            f"Timeout: {timeout}s | Binary status: {status}."
         )
 
-    async def execute(
+    async def _export_audit_plan(
         self,
         work_order: WorkOrder,
-        config: PortfolioConfig,
-        artifacts_dir: Path,
-        dry_run: bool = False,
-    ) -> DispatchResult:
-        # Always export the prompt/ExecPlan artifact first for full auditability
-        export_res = await self._execplan.execute(work_order, config, artifacts_dir, dry_run=False)
-        prompt_file = export_res.artifact_path or ""
-        cmd_name = str(work_order.payload.get("command") or config.adapters.cli_agent.command)
-        binary = shutil.which(cmd_name)
+        ctx: AdapterExecutionContext,
+    ) -> str:
+        live_ctx = ctx.model_copy(update={"dry_run": False})
+        export_res = await self._execplan.execute(work_order, live_ctx)
+        return export_res.artifact_path or ""
 
+    async def _execute_dry_run(
+        self,
+        work_order: WorkOrder,
+        ctx: AdapterExecutionContext,
+    ) -> DispatchResult:
+        profile = self._resolve_profile(work_order, ctx)
+        prompt_file = await self._export_audit_plan(work_order, ctx)
+        cmd_name = str(work_order.payload.get("command") or profile.command)
         args = [
             arg.format(prompt_file=prompt_file, repo=work_order.repo_name)
-            for arg in config.adapters.cli_agent.args_template
+            for arg in profile.args_template
+        ]
+        return DispatchResult(
+            work_order_id=work_order.id,
+            adapter_type=self.adapter_type,
+            status=WorkOrderStatus.EXECUTED,
+            dry_run=True,
+            summary=(
+                f"Graceful fallback (dry-run requested): exported ExecPlan to `{prompt_file}`. "
+                f"Run manually: `{cmd_name} {' '.join(args)}`"
+            ),
+            artifact_path=prompt_file,
+            output_excerpt=f"{cmd_name} {' '.join(args)}",
+        )
+
+    async def _execute_live(
+        self,
+        work_order: WorkOrder,
+        ctx: AdapterExecutionContext,
+    ) -> DispatchResult:
+        profile = self._resolve_profile(work_order, ctx)
+        prompt_file = await self._export_audit_plan(work_order, ctx)
+        cmd_name = str(work_order.payload.get("command") or profile.command)
+        binary = shutil.which(cmd_name)
+        args = [
+            arg.format(prompt_file=prompt_file, repo=work_order.repo_name)
+            for arg in profile.args_template
         ]
 
-        if dry_run or not binary:
-            reason = "dry-run requested" if dry_run else f"`{cmd_name}` CLI not installed locally"
+        if not binary:
             return DispatchResult(
                 work_order_id=work_order.id,
                 adapter_type=self.adapter_type,
                 status=WorkOrderStatus.EXECUTED,
                 dry_run=True,
                 summary=(
-                    f"Graceful fallback ({reason}): exported ExecPlan to `{prompt_file}`. "
-                    f"Run manually: `{cmd_name} {' '.join(args)}`"
+                    f"Graceful fallback (`{cmd_name}` CLI not installed locally): "
+                    f"exported ExecPlan to `{prompt_file}`. Run manually: `{cmd_name} {' '.join(args)}`"
                 ),
                 artifact_path=prompt_file,
                 output_excerpt=f"{cmd_name} {' '.join(args)}",
@@ -71,34 +139,37 @@ class CliAgentAdapter(BaseWorkerAdapter):
 
         cwd = work_order.payload.get("working_dir")
         cwd_path = Path(cwd) if cwd and Path(cwd).exists() else Path.cwd()
-        proc = await asyncio.create_subprocess_exec(
+        timeout = self._resolve_timeout(work_order, profile, ctx)
+
+        run = await self._run_subprocess(
             binary,
-            *args,
-            cwd=str(cwd_path),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+            args,
+            cwd=cwd_path,
+            timeout_seconds=timeout,
+            artifacts_dir=ctx.artifacts_dir,
+            log_subdir="cli_agent_logs",
+            log_filename=f"{work_order.id}_{cmd_name}.log",
         )
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
-        except TimeoutError:
-            proc.kill()
+        if run.timed_out:
             return DispatchResult(
                 work_order_id=work_order.id,
                 adapter_type=self.adapter_type,
                 status=WorkOrderStatus.FAILED,
-                summary=f"External CLI agent `{cmd_name}` timed out after 300s.",
+                dry_run=False,
+                summary=f"External CLI agent `{cmd_name}` timed out after {timeout}s.",
                 artifact_path=prompt_file,
             )
 
-        out = stdout.decode("utf-8", errors="replace")
-        err = stderr.decode("utf-8", errors="replace")
-        ok = proc.returncode == 0
+        ok = run.returncode == 0
         return DispatchResult(
             work_order_id=work_order.id,
             adapter_type=self.adapter_type,
             status=WorkOrderStatus.EXECUTED if ok else WorkOrderStatus.FAILED,
             dry_run=False,
-            summary=f"Executed `{cmd_name}` CLI agent (exit={proc.returncode}).",
+            summary=f"Executed `{cmd_name}` CLI agent (exit={run.returncode}).",
             artifact_path=prompt_file,
-            output_excerpt=(out or err)[:800],
+            output_excerpt=(run.stdout or run.stderr)[:800],
         )
+
+
+__all__ = ["CliAgentAdapter"]

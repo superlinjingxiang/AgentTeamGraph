@@ -14,11 +14,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, Send, interrupt
 from pydantic import BaseModel, Field
 
+from agentteamgraph.adapters.context import AdapterExecutionContext
 from agentteamgraph.adapters.registry import AdapterRegistry
 from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
 from agentteamgraph.agents.preset_loader import build_preset_agents
 from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
+from agentteamgraph.config.integrations import IntegrationRegistry
 from agentteamgraph.core.config import RuntimeSettings
+from agentteamgraph.core.guardrails import GuardrailRegistry, build_default_guardrail_registry
 from agentteamgraph.core.llm import ModelRouter
 from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
 from agentteamgraph.core.prompt_compiler import compile_mission_manifest
@@ -35,19 +38,14 @@ from agentteamgraph.core.schemas import (
     ExecutionMode,
     ExecutivePlan,
     MissionSpec,
-    PortfolioConfig,
-    RepoRef,
     RepoTelemetry,
-    RevenueGoal,
     RiskLevel,
-    TrackConfig,
     WorkOrder,
     WorkOrderStatus,
     new_id,
     utc_now_iso,
 )
 from agentteamgraph.graph.state import MissionGraphState
-from agentteamgraph.presets.solo_founder.guardrails import enforce_quant_safety_guardrail
 from agentteamgraph.scanners.local_scanner import LocalWorkspaceScanner
 
 _SEND_SUPPORTS_TIMEOUT: bool = "timeout" in inspect.signature(Send.__init__).parameters
@@ -71,39 +69,6 @@ def _make_send(node: str, arg: Any, *, timeout_seconds: int) -> Send:
     if _SEND_SUPPORTS_TIMEOUT:
         return Send(node, arg, timeout=float(timeout_seconds))
     return Send(node, arg)
-
-
-def _portfolio_for_mission(mission: MissionSpec) -> PortfolioConfig:
-    """Create a compatible PortfolioConfig adapter bridge from a MissionSpec."""
-    raw_ns = mission.metadata.get("north_star")
-    north_star = (
-        RevenueGoal.model_validate(raw_ns)
-        if isinstance(raw_ns, dict)
-        else RevenueGoal(target_monthly_revenue=1.0, current_monthly_revenue=0.0, currency="USD")
-    )
-    repos = [
-        RepoRef(
-            name=ws.name,
-            source="local",
-            local_path=ws.root_path,
-            role=ws.description,
-        )
-        for ws in mission.workspaces
-    ]
-    tracks = [
-        TrackConfig(
-            id=mission.mission_id,
-            name=mission.title,
-            pack="opportunity_discovery",
-            repos=repos,
-        )
-    ]
-    return PortfolioConfig(
-        founder_name=mission.executive_role,
-        north_star=north_star,
-        tracks=tracks,
-        adapters=mission.adapters.model_copy(deep=True),
-    )
 
 
 def _find_root_agent(agents_by_id: dict[str, AgentSpec]) -> AgentSpec | None:
@@ -293,11 +258,14 @@ def build_mission_graph(
     runner: PromptSubAgentRunner | None = None,
     deep_runner: DeepAgentTeamLeadRunner | None = None,
     policy: PolicyEngine | None = None,
+    integrations: IntegrationRegistry | None = None,
+    guardrail_registry: GuardrailRegistry | None = None,
 ) -> Any:
-    """Compile the v0.2 autonomous mission control-plane LangGraph StateGraph."""
+    """Compile the v0.2+ autonomous mission control-plane LangGraph StateGraph."""
     cfg_settings = settings or RuntimeSettings()
     router = ModelRouter(settings=cfg_settings, force_demo=force_demo)
     policy_engine = policy or PolicyEngine()
+    active_guardrails = guardrail_registry or build_default_guardrail_registry()
     subagent_runner = runner or PromptSubAgentRunner(router=router, policy=policy_engine)
     team_lead_runner = deep_runner or DeepAgentTeamLeadRunner(
         router=getattr(subagent_runner, "router", None) or router,
@@ -870,9 +838,16 @@ def build_mission_graph(
             wo for wo in all_orders if wo.status == WorkOrderStatus.AWAITING_APPROVAL
         ]
 
-        portfolio_bridge = _portfolio_for_mission(mission)
+        adapter_ctx = AdapterExecutionContext.from_mission(
+            mission,
+            artifacts_dir=out_artifacts_dir,
+            dry_run=bool(state.get("dry_run", True)),
+            settings=cfg_settings,
+            integrations=integrations,
+            policy=policy_engine,
+        )
         previews: dict[str, str] = {
-            wo.id: adapter_registry.preview(wo, portfolio_bridge) for wo in awaiting_orders
+            wo.id: adapter_registry.preview(wo, adapter_ctx) for wo in awaiting_orders
         }
         for sp in pending_spawns:
             previews[sp.agent_id] = (
@@ -954,13 +929,8 @@ def build_mission_graph(
         approved_list = [wo for wo in updated_orders if wo.status == WorkOrderStatus.APPROVED]
         if approved_list:
             policy_engine.validate_work_orders(approved_list, mission=mission)
-            quant_orders = [
-                wo
-                for wo in approved_list
-                if wo.created_by_pack == "quant_research" or mission.preset == "solo_founder"
-            ]
-            if quant_orders:
-                enforce_quant_safety_guardrail(quant_orders)
+            for hook in active_guardrails.resolve_for_mission(mission):
+                hook.validate_work_orders(approved_list, mission=mission)
 
         all_decisions = [*spawn_dec_map.values(), *order_dec_map.values()]
         update_dict: dict[str, Any] = {
@@ -984,7 +954,14 @@ def build_mission_graph(
         mission = state["mission"]
         work_orders = list(state.get("work_orders") or [])
         dry_run = bool(state.get("dry_run", True))
-        portfolio_bridge = _portfolio_for_mission(mission)
+        adapter_ctx = AdapterExecutionContext.from_mission(
+            mission,
+            artifacts_dir=out_artifacts_dir,
+            dry_run=dry_run,
+            settings=cfg_settings,
+            integrations=integrations,
+            policy=policy_engine,
+        )
 
         results: list[DispatchResult] = list(state.get("dispatch_results") or [])
         final_orders: list[WorkOrder] = []
@@ -1021,9 +998,7 @@ def build_mission_graph(
             else:
                 res = await adapter_registry.dispatch(
                     work_order=wo,
-                    config=portfolio_bridge,
-                    artifacts_dir=out_artifacts_dir,
-                    dry_run=dry_run,
+                    ctx=adapter_ctx,
                 )
             results.append(res)
             final_orders.append(wo.model_copy(update={"status": res.status}))
