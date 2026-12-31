@@ -20,6 +20,7 @@ from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
 from agentteamgraph.agents.preset_loader import build_preset_agents
 from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
 from agentteamgraph.config.integrations import IntegrationRegistry
+from agentteamgraph.config.secrets import SecretResolver
 from agentteamgraph.core.config import RuntimeSettings
 from agentteamgraph.core.guardrails import GuardrailRegistry, build_default_guardrail_registry
 from agentteamgraph.core.llm import ModelRouter
@@ -259,12 +260,14 @@ def build_mission_graph(
     deep_runner: DeepAgentTeamLeadRunner | None = None,
     policy: PolicyEngine | None = None,
     integrations: IntegrationRegistry | None = None,
+    secrets: SecretResolver | None = None,
     guardrail_registry: GuardrailRegistry | None = None,
 ) -> Any:
     """Compile the v0.2+ autonomous mission control-plane LangGraph StateGraph."""
     cfg_settings = settings or RuntimeSettings()
     router = ModelRouter(settings=cfg_settings, force_demo=force_demo)
     policy_engine = policy or PolicyEngine()
+    active_secrets = secrets or SecretResolver()
     active_guardrails = guardrail_registry or build_default_guardrail_registry()
     subagent_runner = runner or PromptSubAgentRunner(router=router, policy=policy_engine)
     team_lead_runner = deep_runner or DeepAgentTeamLeadRunner(
@@ -844,6 +847,7 @@ def build_mission_graph(
             dry_run=bool(state.get("dry_run", True)),
             settings=cfg_settings,
             integrations=integrations,
+            secrets=active_secrets,
             policy=policy_engine,
         )
         previews: dict[str, str] = {
@@ -960,6 +964,7 @@ def build_mission_graph(
             dry_run=dry_run,
             settings=cfg_settings,
             integrations=integrations,
+            secrets=active_secrets,
             policy=policy_engine,
         )
 

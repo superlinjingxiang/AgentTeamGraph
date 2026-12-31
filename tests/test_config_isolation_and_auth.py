@@ -72,6 +72,32 @@ def test_secret_resolver_env_file_template_and_redaction(tmp_path: Path) -> None
         resolver.resolve_ref("env:DOES_NOT_EXIST_999", required=True)
 
 
+def test_secret_resolver_dotenv_fallback_and_precedence(tmp_path: Path) -> None:
+    dotenv_file = tmp_path / ".env"
+    dotenv_file.write_text(
+        "# comment line\n"
+        "FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/from-dotenv\n"
+        "SHARED_KEY='from-dotenv'\n"
+        'QUOTED_SECRET="quoted_val_123"\n',
+        encoding="utf-8",
+    )
+    # Process env takes precedence over .env fallback
+    resolver = SecretResolver(
+        environ={"SHARED_KEY": "from-process-env"},
+        dotenv_path=dotenv_file,
+    )
+    assert resolver.resolve_ref("env:SHARED_KEY") == "from-process-env"
+    assert (
+        resolver.resolve_ref("env:FEISHU_WEBHOOK_URL")
+        == "https://open.feishu.cn/open-apis/bot/v2/hook/from-dotenv"
+    )
+    assert resolver.resolve_ref("dotenv:QUOTED_SECRET") == "quoted_val_123"
+    assert resolver.resolve_ref("dotenv:SHARED_KEY") == "from-dotenv"
+
+    # Resolved dotenv secret is tracked and scrubbed by redact_text
+    assert "***REDACTED***" in resolver.redact_text("leak quoted_val_123")
+
+
 def test_integration_registry_loads_example_and_overrides_legacy() -> None:
     example_path = Path(__file__).resolve().parents[1] / "examples" / "integrations.example.yaml"
     registry = IntegrationRegistry.from_yaml(example_path)

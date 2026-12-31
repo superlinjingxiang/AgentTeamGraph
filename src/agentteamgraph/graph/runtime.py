@@ -13,7 +13,8 @@ from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
 from agentteamgraph.agents.manager import AgentManagerService
 from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
 from agentteamgraph.config.integrations import IntegrationRegistry, load_integration_registry
-from agentteamgraph.core.config import RuntimeSettings, load_portfolio_config
+from agentteamgraph.config.secrets import SecretResolver
+from agentteamgraph.core.config import RuntimeSettings, find_project_root, load_portfolio_config
 from agentteamgraph.core.llm import ModelRouter
 from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
 from agentteamgraph.core.schemas import (
@@ -64,6 +65,7 @@ class AgentTeamRuntime:
         demo: bool = False,
         root_dir: Path | None = None,
         integrations: IntegrationRegistry | None = None,
+        secrets: SecretResolver | None = None,
         checkpointer_provider: BaseCheckpointerProvider | None = None,
     ) -> None:
         self.settings = settings or RuntimeSettings()
@@ -75,6 +77,9 @@ class AgentTeamRuntime:
             demo=demo,
             root=root_dir,
         )
+        effective_root = root_dir or find_project_root()
+        dotenv_path = None if demo else (effective_root / ".env")
+        self.secrets = secrets if secrets is not None else SecretResolver(dotenv_path=dotenv_path)
         self.integrations = (
             integrations
             if integrations is not None
@@ -494,6 +499,7 @@ class AgentTeamRuntime:
                 deep_runner=self.deep_runner,
                 policy=self.policy_engine,
                 integrations=self.integrations,
+                secrets=self.secrets,
             )
             snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
         return self._extract_mission_interrupt(snapshot)
@@ -542,6 +548,7 @@ class AgentTeamRuntime:
                 deep_runner=self.deep_runner,
                 policy=self.policy_engine,
                 integrations=self.integrations,
+                secrets=self.secrets,
             )
             config = {"configurable": {"thread_id": tid}}
             initial_state: dict[str, Any] = {
@@ -617,6 +624,7 @@ class AgentTeamRuntime:
                 deep_runner=self.deep_runner,
                 policy=self.policy_engine,
                 integrations=self.integrations,
+                secrets=self.secrets,
             )
             config = {"configurable": {"thread_id": thread_id}}
             result = await graph.ainvoke(Command(resume=resume_payload), config=config)

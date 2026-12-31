@@ -42,19 +42,82 @@ class BaseSecretProvider(ABC):
         """Return secret string or None when not configured."""
 
 
+def load_dotenv_mapping(dotenv_path: str | Path | None) -> dict[str, str]:
+    """Load key/value pairs from a `.env` file without mutating global `os.environ`.
+
+    Reuses `python-dotenv`'s BSD-3-Clause `dotenv_values()` when available, with a compact
+    stdlib fallback if running in a stripped environment.
+    """
+    if dotenv_path is None:
+        return {}
+    path = Path(dotenv_path)
+    if not path.is_file():
+        return {}
+
+    try:
+        from dotenv import dotenv_values
+
+        raw = dotenv_values(path, encoding="utf-8")
+        return {str(k).strip(): str(v) for k, v in raw.items() if k and v is not None}
+    except ImportError:
+        parsed: dict[str, str] = {}
+        for line in path.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("export "):
+                stripped = stripped[7:].strip()
+            if "=" not in stripped:
+                continue
+            key, _, val = stripped.partition("=")
+            key = key.strip()
+            val = val.strip()
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in {'"', "'"}:
+                val = val[1:-1]
+            if key:
+                parsed[key] = val
+        return parsed
+
+
 class EnvSecretProvider(BaseSecretProvider):
-    """Resolves `env:VAR_NAME` references from process environment variables."""
+    """Resolves `env:VAR_NAME` references from process environment with optional `.env` fallback."""
 
     scheme = "env"
 
-    def __init__(self, environ: Mapping[str, str] | None = None) -> None:
+    def __init__(
+        self,
+        environ: Mapping[str, str] | None = None,
+        *,
+        fallback_environ: Mapping[str, str] | None = None,
+    ) -> None:
         self._environ = environ if environ is not None else os.environ
+        self._fallback_environ = fallback_environ or {}
 
     def resolve(self, key: str) -> str | None:
         cleaned = key.strip()
         if not cleaned:
             return None
         val = self._environ.get(cleaned)
+        if val is None or not val.strip():
+            val = self._fallback_environ.get(cleaned)
+        if val is None or not val.strip():
+            return None
+        return val.strip()
+
+
+class DotEnvSecretProvider(BaseSecretProvider):
+    """Resolves `dotenv:VAR_NAME` explicitly from a `.env` file without touching `os.environ`."""
+
+    scheme = "dotenv"
+
+    def __init__(self, dotenv_path: str | Path | None = None) -> None:
+        self._values = load_dotenv_mapping(dotenv_path)
+
+    def resolve(self, key: str) -> str | None:
+        cleaned = key.strip()
+        if not cleaned:
+            return None
+        val = self._values.get(cleaned)
         if val is None or not val.strip():
             return None
         return val.strip()
@@ -91,15 +154,19 @@ class SecretResolver:
         *,
         providers: list[BaseSecretProvider] | None = None,
         environ: Mapping[str, str] | None = None,
+        dotenv_path: str | Path | None = None,
     ) -> None:
+        fallback_env = load_dotenv_mapping(dotenv_path) if dotenv_path is not None else {}
         default_providers: list[BaseSecretProvider] = [
-            EnvSecretProvider(environ=environ),
+            EnvSecretProvider(environ=environ, fallback_environ=fallback_env),
+            DotEnvSecretProvider(dotenv_path=dotenv_path),
             FileSecretProvider(),
         ]
         self._providers: dict[str, BaseSecretProvider] = {
             p.scheme: p for p in (providers if providers is not None else default_providers)
         }
         self._environ = environ if environ is not None else os.environ
+        self._fallback_environ = fallback_env
         self._tracked_secrets: set[str] = set()
 
     def register_provider(self, provider: BaseSecretProvider) -> None:
@@ -248,8 +315,10 @@ def _is_sensitive_key(key: str) -> bool:
 
 __all__ = [
     "BaseSecretProvider",
+    "DotEnvSecretProvider",
     "EnvSecretProvider",
     "FileSecretProvider",
     "SecretResolutionError",
     "SecretResolver",
+    "load_dotenv_mapping",
 ]
