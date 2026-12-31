@@ -25,6 +25,14 @@ from agentteamgraph.core.schemas import (
 _WORKSPACE_PATH_FIELDS: tuple[str, ...] = ("target_path", "working_dir", "output_path")
 
 
+def _format_exception_chain(exc: BaseException) -> str:
+    """Unwrap TaskGroup ExceptionGroups so HTTP/transport errors surface clearly."""
+    if isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        parts = [_format_exception_chain(sub) for sub in exc.exceptions]
+        return "; ".join(dict.fromkeys(parts))
+    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+
+
 class BaseWorkerAdapter(ABC):
     """Template-Method base class for all Layer-2 worker execution adapters.
 
@@ -186,12 +194,13 @@ class BaseWorkerAdapter(ABC):
             else:
                 result = await self._execute_live(work_order, ctx)
         except Exception as exc:  # noqa: BLE001
+            detail = _format_exception_chain(exc)
             result = DispatchResult(
                 work_order_id=work_order.id,
                 adapter_type=self.adapter_type,
                 status=WorkOrderStatus.FAILED,
                 dry_run=ctx.dry_run,
-                summary=f"Adapter `{self.adapter_type.value}` raised {type(exc).__name__}: {exc}",
+                summary=f"Adapter `{self.adapter_type.value}` failed: {detail}",
             )
 
         return self._redact_result(result, ctx)

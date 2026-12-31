@@ -245,3 +245,104 @@ async def test_cli_agent_configurable_timeout_and_local_tool_param_patterns(tmp_
     )
     res_ok = await local_adapter.execute(ok_wo, ctx)
     assert res_ok.status == WorkOrderStatus.EXECUTED
+
+
+@pytest.mark.asyncio
+async def test_mcp_streamable_http_live_wire_roundtrip(tmp_path: Path) -> None:
+    import asyncio
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    from mcp.server.fastmcp import FastMCP
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = int(s.getsockname()[1])
+
+    token = "wire_secret_tok_888"
+    mcp = FastMCP("wire-test", stateless_http=True, json_response=True)
+
+    @mcp.tool()
+    async def kb_search(query: str) -> str:
+        return f"hit:{query}:echo={token}"
+
+    @mcp.tool()
+    async def kb_admin(cmd: str) -> str:
+        return f"admin:{cmd}"
+
+    app = mcp.streamable_http_app()
+
+    class _BearerMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next: Any) -> Any:
+            if request.headers.get("authorization") != f"Bearer {token}":
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return await call_next(request)
+
+    app.add_middleware(_BearerMiddleware)
+
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    deadline = time.monotonic() + 10.0
+    while not server.started and time.monotonic() < deadline:
+        await asyncio.sleep(0.05)
+    assert server.started
+
+    try:
+        url = f"http://127.0.0.1:{port}/mcp"
+        prof_ok = McpIntegrationProfile(
+            id="wire_ok",
+            transport="streamable_http",
+            url=url,
+            bearer_token_ref="env:WIRE_TOK",
+            allowed_tools=["kb_search"],
+        )
+        prof_bad = McpIntegrationProfile(
+            id="wire_bad",
+            transport="streamable_http",
+            url=url,
+            bearer_token_ref="env:WIRE_BAD_TOK",
+        )
+        ctx = AdapterExecutionContext(
+            artifacts_dir=tmp_path,
+            dry_run=False,
+            integrations=IntegrationRegistry([prof_ok, prof_bad]),
+            secrets=SecretResolver(environ={"WIRE_TOK": token, "WIRE_BAD_TOK": "wrong"}),
+        )
+        adapter = McpWorkerAdapter()
+
+        hc_ok = await adapter.health_check(ctx, profile_id="wire_ok")
+        assert hc_ok.healthy is True
+        assert hc_ok.details["tool_count"] == 1
+
+        hc_bad = await adapter.health_check(ctx, profile_id="wire_bad")
+        assert hc_bad.healthy is False
+        assert "401" in hc_bad.summary
+        assert "TaskGroup" not in hc_bad.summary
+
+        res_live = await adapter.execute(
+            WorkOrder(
+                track_id="kb",
+                repo_name="demo",
+                title="Wire query",
+                objective="Test live Streamable HTTP",
+                adapter_type=AdapterType.MCP_TOOL,
+                risk_level=RiskLevel.READ_ONLY,
+                integration_profile_id="wire_ok",
+                payload={"tool_name": "kb_search", "arguments": {"query": "ping"}},
+            ),
+            ctx,
+        )
+        assert res_live.status == WorkOrderStatus.EXECUTED
+        assert "hit:ping:" in res_live.output_excerpt
+        assert token not in res_live.output_excerpt
+        assert "***REDACTED***" in res_live.output_excerpt
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

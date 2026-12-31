@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from agentteamgraph.adapters.base import BaseProtocolBridgeAdapter
+from agentteamgraph.adapters.base import BaseProtocolBridgeAdapter, _format_exception_chain
 from agentteamgraph.adapters.context import AdapterExecutionContext, HealthCheckResult
 from agentteamgraph.config.integrations import McpIntegrationProfile
 from agentteamgraph.core.schemas import (
@@ -394,7 +394,9 @@ class McpWorkerAdapter(BaseProtocolBridgeAdapter):
                 healthy=False,
                 adapter_type=self.adapter_type,
                 profile_id=profile_id,
-                summary=ctx.secrets.redact_text(f"MCP `{profile_id}` probe failed: {exc}"),
+                summary=ctx.secrets.redact_text(
+                    f"MCP `{profile_id}` probe failed: {_format_exception_chain(exc)}"
+                ),
             )
 
 
