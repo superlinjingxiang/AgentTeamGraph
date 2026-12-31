@@ -234,7 +234,8 @@ export type ExecutionMode =
   | "langgraph_prompt"
   | "pack_subgraph"
   | "worker_adapter"
-  | "deep_agent";
+  | "deep_agent"
+  | "cli_agent";
 
 export type RiskLevel = "read_only" | "write_low" | "write_high";
 
@@ -244,6 +245,131 @@ export interface SubAgentProfile {
   system_prompt: string;
   mode?: "isolated" | "fork";
   model_tier?: "fast" | "reasoning" | "worker" | null;
+}
+
+export type EvolutionMode = "single" | "split" | "tournament";
+export type ExperimentVerdict = "keep" | "discard" | "pending_review" | "error";
+export type MetricDirection = "maximize" | "minimize";
+
+export interface EvaluatorSpec {
+  command: string[];
+  timeout_seconds?: number;
+  metric_name: string;
+  metric_direction: MetricDirection;
+  metric_json_key?: string | null;
+  metric_regex?: string | null;
+  min_delta?: number;
+  require_improvement?: boolean;
+  require_zero_exit?: boolean;
+  immutable_paths?: string[];
+}
+
+export interface EvaluationMeasurement {
+  ok: boolean;
+  returncode?: number | null;
+  timed_out: boolean;
+  metric_value?: number | null;
+  elapsed_s: number;
+  stdout_tail: string;
+  stderr_tail: string;
+  tampered_paths: string[];
+  ownership_violations: string[];
+  error: string;
+}
+
+export interface CandidateTaskInput {
+  label: string;
+  hypothesis: string;
+  prompt: string;
+  owned_paths?: string[];
+  model?: string | null;
+}
+
+export interface CandidateRunRecord {
+  candidate_id: string;
+  label: string;
+  hypothesis: string;
+  branch_name: string;
+  base_commit: string;
+  agent_ok: boolean;
+  agent_elapsed_s: number;
+  eval_result?: EvaluationMeasurement | null;
+  changed_files: string[];
+  diff_stat: string;
+  patch_path?: string | null;
+  tokens_total: number;
+  tokens_input: number;
+  tokens_cached: number;
+  tokens_output: number;
+  verdict: ExperimentVerdict;
+  reason: string;
+  summary: string;
+  lesson: string;
+}
+
+export interface ExperimentRecord {
+  experiment_id: string;
+  mission_id: string;
+  repo_path: string;
+  base_commit: string;
+  generation: number;
+  mode: EvolutionMode;
+  title: string;
+  objective: string;
+  evaluator: EvaluatorSpec;
+  baseline_eval?: EvaluationMeasurement | null;
+  metric_name: string;
+  metric_before?: number | null;
+  metric_after?: number | null;
+  metric_delta?: number | null;
+  winner_candidate_id?: string | null;
+  winner_patch_path?: string | null;
+  verdict: ExperimentVerdict;
+  agent_count: number;
+  wall_seconds: number;
+  total_tokens: number;
+  candidates: CandidateRunRecord[];
+  lesson: string;
+  created_at: string;
+}
+
+export interface ModeEfficiencyStats {
+  runs: number;
+  keep_or_pending: number;
+  avg_wall_seconds: number;
+  avg_tokens: number;
+  avg_agents: number;
+}
+
+export interface EfficiencySummary {
+  total_experiments: number;
+  kept_count: number;
+  pending_review_count: number;
+  discarded_count: number;
+  keep_rate_pct: number;
+  best_metric_delta?: number | null;
+  total_tokens: number;
+  by_mode: Record<string, ModeEfficiencyStats>;
+}
+
+export interface ExperimentListResponse {
+  count: number;
+  summary: EfficiencySummary;
+  experiments: ExperimentRecord[];
+}
+
+export interface ExperimentRunPayload {
+  repo_path: string;
+  title: string;
+  objective: string;
+  mode: EvolutionMode;
+  evaluator: EvaluatorSpec;
+  candidates: CandidateTaskInput[];
+  mission_id?: string;
+  dry_run: boolean;
+  max_concurrency?: number;
+  candidate_timeout_seconds?: number;
+  require_hitl_review?: boolean;
 }
 
 export interface AgentSpec {

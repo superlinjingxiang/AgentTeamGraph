@@ -22,6 +22,11 @@ from agentteamgraph.core.schemas import (
     new_id,
     utc_now_iso,
 )
+from agentteamgraph.evolution.schemas import (
+    EvolutionMode,
+    ExperimentRecord,
+    ExperimentVerdict,
+)
 from agentteamgraph.storage.drivers import BaseSqlDriver
 
 
@@ -773,8 +778,149 @@ class LegacyPortfolioRepository(BaseRepository):
         ]
 
 
+class EvolutionRepository(BaseRepository):
+    """Persistence and efficiency analytics for isolated-worktree & RSI experiments."""
+
+    async def save_experiment(self, record: ExperimentRecord) -> None:
+        await self._driver.execute(
+            """
+            INSERT INTO evolution_experiments (
+                experiment_id, mission_id, repo_path, base_commit, generation, mode,
+                title, verdict, metric_name, metric_before, metric_after, metric_delta,
+                agent_count, wall_seconds, total_tokens, record_json, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(experiment_id) DO UPDATE SET
+                verdict = excluded.verdict,
+                metric_after = excluded.metric_after,
+                metric_delta = excluded.metric_delta,
+                wall_seconds = excluded.wall_seconds,
+                total_tokens = excluded.total_tokens,
+                record_json = excluded.record_json
+            """,
+            (
+                record.experiment_id,
+                record.mission_id,
+                record.repo_path,
+                record.base_commit,
+                record.generation,
+                record.mode.value,
+                record.title,
+                record.verdict.value,
+                record.metric_name,
+                record.metric_before,
+                record.metric_after,
+                record.metric_delta,
+                record.agent_count,
+                record.wall_seconds,
+                record.total_tokens,
+                record.model_dump_json(),
+                record.created_at,
+            ),
+        )
+
+    async def get_experiment(self, experiment_id: str) -> ExperimentRecord | None:
+        row = await self._driver.fetchone(
+            "SELECT record_json FROM evolution_experiments WHERE experiment_id = ?",
+            (experiment_id,),
+        )
+        if not row:
+            return None
+        return ExperimentRecord.model_validate_json(str(row["record_json"]))
+
+    async def list_experiments(
+        self,
+        *,
+        repo_path: str | None = None,
+        mission_id: str | None = None,
+        mode: EvolutionMode | None = None,
+        limit: int = 50,
+    ) -> list[ExperimentRecord]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if repo_path:
+            clauses.append("repo_path = ?")
+            params.append(repo_path)
+        if mission_id:
+            clauses.append("mission_id = ?")
+            params.append(mission_id)
+        if mode is not None:
+            clauses.append("mode = ?")
+            params.append(mode.value)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        rows = await self._driver.fetchall(
+            f"""
+            SELECT record_json FROM evolution_experiments
+            {where}
+            ORDER BY created_at DESC, generation DESC
+            LIMIT ?
+            """,
+            params,
+        )
+        return [ExperimentRecord.model_validate_json(str(r["record_json"])) for r in rows]
+
+    async def update_experiment_verdict(
+        self,
+        experiment_id: str,
+        verdict: ExperimentVerdict,
+        *,
+        lesson: str = "",
+    ) -> ExperimentRecord | None:
+        existing = await self.get_experiment(experiment_id)
+        if existing is None:
+            return None
+        updated_lesson = lesson.strip() or existing.lesson
+        updated = existing.model_copy(update={"verdict": verdict, "lesson": updated_lesson})
+        await self.save_experiment(updated)
+        return updated
+
+    async def get_efficiency_summary(
+        self,
+        *,
+        repo_path: str | None = None,
+    ) -> dict[str, Any]:
+        records = await self.list_experiments(repo_path=repo_path, limit=200)
+        total = len(records)
+        kept = sum(1 for r in records if r.verdict == ExperimentVerdict.KEEP)
+        pending = sum(1 for r in records if r.verdict == ExperimentVerdict.PENDING_REVIEW)
+        discarded = sum(1 for r in records if r.verdict == ExperimentVerdict.DISCARD)
+        deltas = [r.metric_delta for r in records if r.metric_delta is not None]
+        best_delta = max(deltas) if deltas else None
+
+        by_mode: dict[str, dict[str, Any]] = {}
+        for mode_val in EvolutionMode:
+            subset = [r for r in records if r.mode == mode_val]
+            if not subset:
+                continue
+            m_kept = sum(
+                1
+                for r in subset
+                if r.verdict in {ExperimentVerdict.KEEP, ExperimentVerdict.PENDING_REVIEW}
+            )
+            by_mode[mode_val.value] = {
+                "runs": len(subset),
+                "keep_or_pending": m_kept,
+                "avg_wall_seconds": round(sum(r.wall_seconds for r in subset) / len(subset), 2),
+                "avg_tokens": int(round(sum(r.total_tokens for r in subset) / len(subset))),
+                "avg_agents": round(sum(r.agent_count for r in subset) / len(subset), 2),
+            }
+
+        return {
+            "total_experiments": total,
+            "kept_count": kept,
+            "pending_review_count": pending,
+            "discarded_count": discarded,
+            "keep_rate_pct": round(((kept + pending) / total) * 100.0, 1) if total > 0 else 0.0,
+            "best_metric_delta": best_delta,
+            "total_tokens": sum(r.total_tokens for r in records),
+            "by_mode": by_mode,
+        }
+
+
 __all__ = [
     "BaseRepository",
+    "EvolutionRepository",
     "ExecutionRepository",
     "LegacyPortfolioRepository",
     "MissionRepository",

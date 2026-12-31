@@ -572,6 +572,7 @@ export function AgentTreePanel({
                           className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100"
                         >
                           <option value="langgraph_prompt">langgraph_prompt</option>
+                          <option value="cli_agent">cli_agent (本地 Codex CLI)</option>
                           <option value="deep_agent">deep_agent (L1主管)</option>
                         </select>
                         <select

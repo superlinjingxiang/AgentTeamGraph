@@ -278,8 +278,8 @@ class AgentManagerService:
                 terminated.append(updated)
         return terminated
 
-    async def get_agent_tree(self, mission_id: str) -> list[dict[str, Any]]:
-        """Return a nested organizational tree of all managed agents for `mission_id`."""
+    async def get_agent_tree(self, mission_id: str | None = None) -> list[dict[str, Any]]:
+        """Return a nested organizational tree of managed agents (for one mission or all missions)."""
         agents = await self.store.list_agents(mission_id=mission_id)
         nodes: dict[str, dict[str, Any]] = {
             agent.agent_id: {

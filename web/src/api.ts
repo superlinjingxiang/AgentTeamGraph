@@ -1,8 +1,13 @@
 import type {
   AgentSpec,
   AgentSpawnPayload,
+  AgentTreeNode,
   ApprovalDecisionPayload,
   ChatMessage,
+  ExperimentListResponse,
+  ExperimentRecord,
+  ExperimentRunPayload,
+  ExperimentVerdict,
   HealthResponse,
   IntegrationSummary,
   MissionCreateResponse,
@@ -88,6 +93,10 @@ export const api = {
 
   // v0.2 / v0.3 Control Plane API
   listMissions: () => jsonFetch<MissionListResponse>("/api/missions"),
+  listAgents: (missionId?: string) =>
+    jsonFetch<{ count: number; agents: AgentSpec[]; tree: AgentTreeNode[] }>(
+      missionId ? `/api/agents?mission_id=${encodeURIComponent(missionId)}` : "/api/agents",
+    ),
   createMission: (body: {
     prompt: string;
     workspace_paths: string[];
@@ -128,6 +137,29 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ reason, cascade }),
     }),
+
+  // Evolution & Parallel Worktree Experiment Ledger API
+  listExperiments: (params?: { repoPath?: string; mode?: string; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.repoPath) q.set("repo_path", params.repoPath);
+    if (params?.mode) q.set("mode", params.mode);
+    if (params?.limit) q.set("limit", String(params.limit));
+    const qs = q.toString();
+    return jsonFetch<ExperimentListResponse>(`/api/experiments${qs ? `?${qs}` : ""}`);
+  },
+  runExperiment: (payload: ExperimentRunPayload) =>
+    jsonFetch<Record<string, unknown>>("/api/experiments/run", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateExperimentVerdict: (experimentId: string, verdict: ExperimentVerdict, lesson = "") =>
+    jsonFetch<ExperimentRecord>(
+      `/api/experiments/${encodeURIComponent(experimentId)}/verdict`,
+      {
+        method: "POST",
+        body: JSON.stringify({ verdict, lesson }),
+      },
+    ),
 
   // Live Read-Only Session Observer API
   getSessions: (limit = 40, activeOnly = false, source?: string) => {

@@ -99,9 +99,26 @@ class LocalToolConfig(BaseModel):
     param_patterns: dict[str, str] = Field(default_factory=dict)
 
 
+DEFAULT_CODEX_ARGS_TEMPLATE: tuple[str, ...] = (
+    "exec",
+    "--sandbox",
+    "{sandbox}",
+    "--cd",
+    "{working_dir}",
+    "--skip-git-repo-check",
+    "--ignore-user-config",
+    "--color",
+    "never",
+    "-o",
+    "{output_file}",
+    "-",
+)
+
+
 class CliAgentConfig(BaseModel):
     command: str = "codex"
-    args_template: list[str] = Field(default_factory=lambda: ["exec", "{prompt_file}"])
+    args_template: list[str] = Field(default_factory=lambda: list(DEFAULT_CODEX_ARGS_TEMPLATE))
+    model: str | None = None
     working_dir_policy: str = "repo_local_path"
     timeout_seconds: int = Field(default=600, ge=30, le=3600)
 
@@ -315,6 +332,7 @@ class ExecutionMode(StrEnum):
     PACK_SUBGRAPH = "pack_subgraph"
     WORKER_ADAPTER = "worker_adapter"
     DEEP_AGENT = "deep_agent"
+    CLI_AGENT = "cli_agent"
 
 
 class WorkspaceAccessMode(StrEnum):

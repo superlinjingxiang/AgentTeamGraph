@@ -136,3 +136,29 @@ def test_api_mission_summaries_and_deep_agent_spawn(tmp_path: Path) -> None:
         assert agent["execution_mode"] == "deep_agent"
         assert agent["use_code_interpreter"] is True
         assert [p["name"] for p in agent["subagent_profiles"]] == ["perf_analyst"]
+
+        cli_spawn = client.post(
+            "/api/agents",
+            json={
+                "mission_id": mission_id,
+                "parent_id": root_id,
+                "name": "codex_auditor",
+                "role": "Codex Read-Only Auditor",
+                "system_prompt": "Inspect sample_repo via local Codex CLI.",
+                "execution_mode": "cli_agent",
+                "risk_ceiling": "read_only",
+            },
+        )
+        assert cli_spawn.status_code == 200, cli_spawn.text
+        assert cli_spawn.json()["agent"]["execution_mode"] == "cli_agent"
+        assert cli_spawn.json()["requires_hitl"] is False
+
+        # /api/agents without mission_id must still build the nested org tree.
+        all_agents = client.get("/api/agents")
+        assert all_agents.status_code == 200
+        all_body = all_agents.json()
+        assert all_body["count"] >= 4
+        assert len(all_body["tree"]) == 1
+        assert all_body["tree"][0]["agent_id"] == root_id
+        child_names = {c["name"] for c in all_body["tree"][0]["children"]}
+        assert {"platform_lead", "codex_auditor"}.issubset(child_names)

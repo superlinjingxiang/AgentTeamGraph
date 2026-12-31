@@ -27,6 +27,13 @@ from agentteamgraph.core.schemas import (
     WorkOrderStatus,
     new_id,
 )
+from agentteamgraph.evolution import (
+    CandidateTask,
+    EvaluatorSpec,
+    EvolutionEngine,
+    EvolutionMode,
+    WorktreeError,
+)
 from agentteamgraph.graph.runtime import AgentTeamRuntime
 from agentteamgraph.packs.quant_research.graph import enforce_quant_safety_guardrail
 from agentteamgraph.packs.registry import PackRegistry
@@ -469,7 +476,7 @@ def create_mcp_server(
             status=status_enum,
             parent_id=pid,
         )
-        tree = await rt.agent_manager.get_agent_tree(mid) if mid else []
+        tree = await rt.agent_manager.get_agent_tree(mid)
         return _json_dumps(
             {
                 "count": len(agents),
@@ -786,6 +793,109 @@ def create_mcp_server(
         preview = registry.preview(wo, ctx)
         res = await registry.dispatch(wo, ctx=ctx)
         return _json_dumps({"preview": preview, "result": res.model_dump(mode="json")})
+
+    @mcp.tool()
+    async def atg_list_experiments(
+        repo_path: str = "",
+        mission_id: str = "",
+        mode: str = "",
+        limit: int = 20,
+    ) -> str:
+        """List Evolution & Parallel Worktree experiments along with single-vs-parallel efficiency stats."""
+        mode_enum: EvolutionMode | None = None
+        if mode.strip():
+            try:
+                mode_enum = EvolutionMode(mode.strip().lower())
+            except ValueError:
+                return _json_dumps(
+                    {"error": f"Invalid mode `{mode}`. Valid: {[m.value for m in EvolutionMode]}"}
+                )
+        rt = _runtime()
+        await rt.initialize()
+        repo = repo_path.strip() or None
+        mid = mission_id.strip() or None
+        bounded = max(1, min(100, limit))
+        records = await rt.app_store.list_experiments(
+            repo_path=repo,
+            mission_id=mid,
+            mode=mode_enum,
+            limit=bounded,
+        )
+        summary = await rt.app_store.get_efficiency_summary(repo_path=repo)
+        return _json_dumps(
+            {
+                "count": len(records),
+                "summary": summary,
+                "experiments": [r.model_dump(mode="json") for r in records],
+            }
+        )
+
+    @mcp.tool()
+    async def atg_run_evolution_experiment(
+        repo_path: str,
+        title: str,
+        objective: str,
+        evaluator_json: str,
+        candidates_json: str,
+        mode: str = "tournament",
+        mission_id: str = "",
+        dry_run: bool = True,
+        max_concurrency: int = 3,
+        candidate_timeout_seconds: int = 300,
+    ) -> str:
+        """Preview (dry_run=True) or run an isolated Git-worktree Split or RSI Tournament generation."""
+        try:
+            mode_enum = EvolutionMode(mode.strip().lower())
+        except ValueError:
+            return _json_dumps(
+                {"error": f"Invalid mode `{mode}`. Valid: {[m.value for m in EvolutionMode]}"}
+            )
+        try:
+            evaluator = EvaluatorSpec.model_validate(json.loads(evaluator_json))
+        except Exception as exc:
+            return _json_dumps({"error": f"Invalid evaluator_json: {exc}"})
+        try:
+            raw_cands = json.loads(candidates_json)
+            if not isinstance(raw_cands, list) or not raw_cands:
+                raise ValueError("candidates_json must be a non-empty JSON array.")
+            candidates = [CandidateTask.model_validate(item) for item in raw_cands]
+        except Exception as exc:
+            return _json_dumps({"error": f"Invalid candidates_json: {exc}"})
+
+        rt = _runtime()
+        await rt.initialize()
+        engine = EvolutionEngine(
+            artifacts_dir=rt.artifacts_dir,
+            integrations=rt.integrations,
+            app_store=rt.app_store,
+        )
+        try:
+            if dry_run:
+                preview = await engine.preview_generation(
+                    repo_path=repo_path.strip(),
+                    title=title.strip(),
+                    objective=objective.strip(),
+                    mode=mode_enum,
+                    evaluator=evaluator,
+                    candidates=candidates,
+                    mission_id=mission_id.strip(),
+                )
+                return _json_dumps(preview)
+            record = await engine.run_generation(
+                repo_path=repo_path.strip(),
+                title=title.strip(),
+                objective=objective.strip(),
+                mode=mode_enum,
+                evaluator=evaluator,
+                candidates=candidates,
+                mission_id=mission_id.strip(),
+                max_concurrency=max(1, min(6, max_concurrency)),
+                candidate_timeout_seconds=max(30, min(1800, candidate_timeout_seconds)),
+                require_hitl_review=True,
+            )
+            return _json_dumps({"dry_run": False, "experiment": record.model_dump(mode="json")})
+        except (WorktreeError, ValueError) as exc:
+            return _json_dumps({"error": str(exc)})
 
     return mcp
 

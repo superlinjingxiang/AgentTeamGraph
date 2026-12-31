@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from agentteamgraph.adapters.cli_agent import run_cli_agent_prompt
+from agentteamgraph.config.integrations import CliAgentIntegrationProfile, IntegrationRegistry
 from agentteamgraph.core.llm import ModelRouter
 from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
 from agentteamgraph.core.schemas import (
@@ -17,11 +21,41 @@ from agentteamgraph.core.schemas import (
     MissionSpec,
     PortfolioConfig,
     RepoTelemetry,
+    RiskLevel,
     TrackConfig,
     WorkOrder,
+    WorkspaceAccessMode,
     WorkspaceMount,
 )
 from agentteamgraph.packs.registry import PackRegistry
+from agentteamgraph.scanners.profiles import DEFAULT_SCAN_PROFILE
+
+_IGNORED_EVIDENCE_ENTRY_NAMES: frozenset[str] = frozenset(
+    name.lower() for name in DEFAULT_SCAN_PROFILE.denied_dir_names
+) | frozenset({".dockerignore", ".gitignore"})
+
+_SUBAGENT_FEEDBACK_JSON_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "status",
+        "summary",
+        "key_findings",
+        "evidence_paths",
+        "blockers",
+        "needs_human_input",
+        "human_question",
+    ],
+    "properties": {
+        "status": {"type": "string", "enum": ["completed", "blocked", "failed"]},
+        "summary": {"type": "string"},
+        "key_findings": {"type": "array", "items": {"type": "string"}},
+        "evidence_paths": {"type": "array", "items": {"type": "string"}},
+        "blockers": {"type": "array", "items": {"type": "string"}},
+        "needs_human_input": {"type": "boolean"},
+        "human_question": {"type": "string"},
+    },
+}
 
 
 class _SubAgentLLMFeedback(BaseModel):
@@ -42,11 +76,15 @@ class PromptSubAgentRunner:
         router: ModelRouter | None = None,
         policy: PolicyEngine | None = None,
         deep_runner: Any | None = None,
+        integrations: IntegrationRegistry | None = None,
+        artifacts_dir: Path | None = None,
     ) -> None:
         self.router = router
         self.policy = policy or PolicyEngine()
         self._pack_registry = PackRegistry()
         self._deep_runner = deep_runner
+        self.integrations = integrations
+        self.artifacts_dir = artifacts_dir
 
     def _get_deep_runner(self) -> Any:
         if self._deep_runner is None:
@@ -80,12 +118,264 @@ class PromptSubAgentRunner:
             )
             return result
 
+        if agent.execution_mode == ExecutionMode.CLI_AGENT:
+            return await self.run_cli_agent_assignment(
+                mission=mission,
+                agent=agent,
+                assignment=assignment,
+                telemetry=telemetry,
+                demo_mode=demo_mode,
+            )
+
         return await self.run_prompt_assignment(
             mission=mission,
             agent=agent,
             assignment=assignment,
             telemetry=telemetry,
             demo_mode=demo_mode,
+        )
+
+    def _resolve_cli_profile(
+        self,
+        mission: MissionSpec,
+        agent: AgentSpec,
+    ) -> CliAgentIntegrationProfile:
+        if self.integrations is not None:
+            for profile_id in agent.allowed_integration_profiles:
+                found = self.integrations.get_typed(profile_id, CliAgentIntegrationProfile)
+                if found is not None and found.enabled:
+                    return found
+            for profile_id in mission.integration_profile_ids:
+                found = self.integrations.get_typed(profile_id, CliAgentIntegrationProfile)
+                if found is not None and found.enabled:
+                    return found
+            first = self.integrations.first_of_kind(CliAgentIntegrationProfile)
+            if first is not None:
+                return first
+        cli_cfg = mission.adapters.cli_agent
+        return CliAgentIntegrationProfile(
+            id="default_cli_agent",
+            command=cli_cfg.command,
+            args_template=list(cli_cfg.args_template),
+            model=cli_cfg.model,
+            working_dir_policy=cli_cfg.working_dir_policy,
+            timeout_seconds=cli_cfg.timeout_seconds,
+        )
+
+    @staticmethod
+    def _parse_cli_feedback(
+        raw_text: str,
+        *,
+        fallback: _SubAgentLLMFeedback,
+    ) -> _SubAgentLLMFeedback:
+        cleaned = raw_text.strip()
+        if not cleaned:
+            return fallback
+
+        candidates = [cleaned]
+        if "{" in cleaned and "}" in cleaned:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end > start:
+                candidates.append(cleaned[start : end + 1])
+
+        for candidate in candidates:
+            try:
+                parsed_json = json.loads(candidate)
+                if isinstance(parsed_json, dict):
+                    return _SubAgentLLMFeedback.model_validate(parsed_json)
+            except (json.JSONDecodeError, ValidationError):
+                continue
+
+        lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+        summary = lines[0][:400] if lines else fallback.summary
+        findings = [
+            line.lstrip("-*• ").strip()[:300]
+            for line in lines[1:]
+            if line.lstrip("-*• ").strip()
+        ][:6]
+        return _SubAgentLLMFeedback(
+            status="completed",
+            summary=summary,
+            key_findings=findings or [cleaned[:400]],
+            evidence_paths=list(fallback.evidence_paths),
+            blockers=[],
+        )
+
+    async def run_cli_agent_assignment(
+        self,
+        *,
+        mission: MissionSpec,
+        agent: AgentSpec,
+        assignment: AgentAssignment,
+        telemetry: list[RepoTelemetry] | None = None,
+        demo_mode: bool = False,
+    ) -> AgentFeedback:
+        """Execute a scoped specialist assignment via local CLI coding agent (e.g. `codex exec`)."""
+        self.policy.validate_assignment(mission, agent, assignment)
+        scoped_workspaces = self._agent_workspaces(mission, agent)
+        scoped_telemetry = self._filter_telemetry(scoped_workspaces, telemetry or [])
+        evidence_paths = self._collect_safe_evidence_paths(
+            scoped_workspaces=scoped_workspaces,
+            agent=agent,
+            assignment=assignment,
+            telemetry=scoped_telemetry,
+        )
+        fallback_out = self._heuristic_output(
+            mission=mission,
+            agent=agent,
+            assignment=assignment,
+            telemetry=scoped_telemetry,
+            evidence_paths=evidence_paths,
+        )
+
+        if demo_mode:
+            return AgentFeedback(
+                assignment_id=assignment.assignment_id,
+                agent_id=agent.agent_id,
+                agent_name=agent.name,
+                round_index=assignment.round_index,
+                status=fallback_out.status,
+                summary=fallback_out.summary,
+                key_findings=[
+                    f"CLI agent `{agent.name}` ran in offline/demo fallback mode.",
+                    *fallback_out.key_findings,
+                ][:6],
+                evidence_paths=evidence_paths[:10],
+                blockers=fallback_out.blockers,
+            )
+
+        profile = self._resolve_cli_profile(mission, agent)
+        working_dir = Path.cwd()
+        for ws in scoped_workspaces:
+            candidate = self.policy.canonicalize_root(ws)
+            if candidate.is_dir():
+                working_dir = candidate
+                break
+
+        has_rw_workspace = any(
+            ws.access_mode == WorkspaceAccessMode.READ_WRITE for ws in scoped_workspaces
+        )
+        effective_risk = (
+            RiskLevel.READ_ONLY
+            if (assignment.dry_run or not has_rw_workspace)
+            else agent.risk_ceiling
+        )
+
+        schema_file: Path | None = None
+        if self.artifacts_dir is not None:
+            schema_dir = self.artifacts_dir / "cli_agent_logs"
+            schema_dir.mkdir(parents=True, exist_ok=True)
+            schema_file = schema_dir / "subagent_feedback.schema.json"
+            schema_file.write_text(
+                json.dumps(_SUBAGENT_FEEDBACK_JSON_SCHEMA, indent=2),
+                encoding="utf-8",
+            )
+
+        ws_lines = "\n".join(
+            f"- {ws.name} ({ws.access_mode.value}): {self.policy.canonicalize_root(ws)}"
+            for ws in scoped_workspaces
+        ) or "- (no mounted workspaces)"
+        criteria_blob = "\n".join(f"- {c}" for c in assignment.acceptance_criteria) or "- None"
+        focus_blob = "\n".join(f"- {p}" for p in assignment.focus_paths) or "- (all allowed paths)"
+        prompt_text = (
+            f"{agent.system_prompt.strip()}\n\n"
+            f"## Assignment Context\n"
+            f"- Mission: {mission.title}\n"
+            f"- Objective: {mission.objective}\n"
+            f"- Agent Role: {agent.role} (`{agent.name}`)\n"
+            f"- Effective Sandbox: {effective_risk.value}\n"
+            f"- Assignment: {assignment.title} (Round {assignment.round_index})\n\n"
+            f"## Mounted Workspaces (Stay Strictly Inside; Never Read `.env*`, `.local/**`, `.git/**`, `*.pem`, `*.key`)\n"
+            f"{ws_lines}\n\n"
+            f"## Focus Paths\n{focus_blob}\n\n"
+            f"## Instruction\n{assignment.instruction}\n\n"
+            f"## Acceptance Criteria\n{criteria_blob}\n\n"
+            f"## Output Contract\n"
+            f"Return ONLY a valid JSON object matching keys: status (`completed`|`blocked`|`failed`), "
+            f"summary, key_findings (array of concise evidence-backed strings), evidence_paths (array of "
+            f"workspace-relative paths you actually inspected), blockers (array), needs_human_input (bool), "
+            f"human_question (string).\n"
+        )
+
+        effective_timeout = max(30, min(agent.timeout_seconds, profile.timeout_seconds))
+        outcome = await run_cli_agent_prompt(
+            cmd_name=profile.command,
+            args_template=profile.args_template,
+            prompt_text=prompt_text,
+            working_dir=working_dir,
+            risk_level=effective_risk,
+            timeout_seconds=effective_timeout,
+            artifacts_dir=self.artifacts_dir,
+            run_id=f"{assignment.assignment_id}_{agent.agent_id}",
+            repo_name=scoped_workspaces[0].name if scoped_workspaces else "",
+            output_schema_file=schema_file,
+            model=profile.model,
+        )
+
+        if outcome.missing_binary:
+            return AgentFeedback(
+                assignment_id=assignment.assignment_id,
+                agent_id=agent.agent_id,
+                agent_name=agent.name,
+                round_index=assignment.round_index,
+                status=fallback_out.status,
+                summary=fallback_out.summary,
+                key_findings=[
+                    f"CLI agent binary `{profile.command}` not found on PATH; used offline fallback.",
+                    *fallback_out.key_findings,
+                ][:6],
+                evidence_paths=evidence_paths[:10],
+                blockers=fallback_out.blockers,
+            )
+
+        if outcome.timed_out:
+            return AgentFeedback(
+                assignment_id=assignment.assignment_id,
+                agent_id=agent.agent_id,
+                agent_name=agent.name,
+                round_index=assignment.round_index,
+                status="failed",
+                summary=(
+                    f"CLI agent `{agent.name}` (`{profile.command}`) timed out after "
+                    f"{effective_timeout}s while working on `{assignment.title}`."
+                ),
+                blockers=[f"CLI execution exceeded timeout_seconds={effective_timeout}."],
+            )
+
+        if not outcome.ok:
+            raw_err = (outcome.stderr or outcome.final_message or "unknown error").strip()
+            err_excerpt = raw_err[-800:]
+            return AgentFeedback(
+                assignment_id=assignment.assignment_id,
+                agent_id=agent.agent_id,
+                agent_name=agent.name,
+                round_index=assignment.round_index,
+                status="failed",
+                summary=(
+                    f"CLI agent `{agent.name}` (`{profile.command}`) exited with code "
+                    f"{outcome.returncode}."
+                ),
+                blockers=[err_excerpt],
+            )
+
+        parsed = self._parse_cli_feedback(outcome.final_message, fallback=fallback_out)
+        safe_evidence = self._sanitize_evidence_paths(
+            parsed.evidence_paths or evidence_paths,
+            scoped_workspaces,
+        )
+        return AgentFeedback(
+            assignment_id=assignment.assignment_id,
+            agent_id=agent.agent_id,
+            agent_name=agent.name,
+            round_index=assignment.round_index,
+            status=parsed.status,
+            summary=parsed.summary.strip() or fallback_out.summary,
+            key_findings=parsed.key_findings or fallback_out.key_findings,
+            evidence_paths=safe_evidence,
+            blockers=parsed.blockers,
+            needs_human_input=parsed.needs_human_input,
+            human_question=parsed.human_question,
         )
 
     async def run_prompt_assignment(
@@ -353,6 +643,8 @@ class PromptSubAgentRunner:
             for entry in entries:
                 if len(collected) >= 15:
                     break
+                if entry.name.lower() in _IGNORED_EVIDENCE_ENTRY_NAMES:
+                    continue
                 try:
                     resolved = self.policy.resolve_workspace_path(entry, ws)
                 except PolicyViolation:
@@ -396,11 +688,14 @@ class PromptSubAgentRunner:
                     stripped = candidate[len(prefix) :]
                     break
             try:
-                self.policy.validate_path_in_workspaces(stripped, workspaces)
-                safe.append(candidate)
+                ws, resolved = self.policy.validate_path_in_workspaces(stripped, workspaces)
+                rel = resolved.relative_to(self.policy.canonicalize_root(ws)).as_posix()
+                normalized = f"{ws.name}/{rel}" if rel != "." else ws.name
+                if normalized not in safe:
+                    safe.append(normalized)
             except PolicyViolation:
                 # Allow pure workspace name citations without paths.
-                if candidate in {ws.name for ws in workspaces}:
+                if candidate in {ws.name for ws in workspaces} and candidate not in safe:
                     safe.append(candidate)
         return safe
 

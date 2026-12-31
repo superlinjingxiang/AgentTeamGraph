@@ -93,6 +93,77 @@ async def test_cli_agent_graceful_fallback_when_missing(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_cli_agent_codex_stdin_sandbox_and_last_message(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentteamgraph.adapters import cli_agent as cli_mod
+    from agentteamgraph.adapters.subprocess_base import BaseSubprocessAdapter, ProcessRunResult
+    from agentteamgraph.core.schemas import RiskLevel
+
+    assert cli_mod.map_risk_to_codex_sandbox(RiskLevel.READ_ONLY) == "read-only"
+    assert cli_mod.map_risk_to_codex_sandbox(RiskLevel.WRITE_LOW) == "workspace-write"
+    assert cli_mod.map_risk_to_codex_sandbox(RiskLevel.WRITE_HIGH) == "workspace-write"
+
+    upgraded = cli_mod.normalize_cli_args_template("codex", ["exec", "{prompt_file}"])
+    assert "--sandbox" in upgraded and "-o" in upgraded and upgraded[-1] == "-"
+    assert cli_mod.normalize_cli_args_template("aider", ["--message-file", "{prompt_file}"]) == [
+        "--message-file",
+        "{prompt_file}",
+    ]
+
+    captured: dict[str, object] = {}
+
+    async def fake_run_subprocess(
+        executable: str,
+        args: list[str],
+        *,
+        cwd: str | Path | None = None,
+        timeout_seconds: int = 120,
+        input_data: bytes | None = None,
+        artifacts_dir: Path | None = None,
+        log_subdir: str = "tool_logs",
+        log_filename: str | None = None,
+    ) -> ProcessRunResult:
+        captured["executable"] = executable
+        captured["args"] = list(args)
+        captured["cwd"] = str(cwd)
+        captured["input_data"] = input_data
+        out_idx = args.index("-o") + 1
+        Path(args[out_idx]).write_text("Clean Codex summary result", encoding="utf-8")
+        return ProcessRunResult(returncode=0, stdout="verbose banner noise", stderr="")
+
+    monkeypatch.setattr(cli_mod, "resolve_cli_binary", lambda _cmd: "C:/fake/codex.CMD")
+    monkeypatch.setattr(BaseSubprocessAdapter, "_run_subprocess", staticmethod(fake_run_subprocess))
+
+    repo_dir = tmp_path / "target_repo"
+    repo_dir.mkdir()
+    portfolio, _ = load_portfolio_config(demo=True)
+    registry = AdapterRegistry()
+    wo = WorkOrder(
+        track_id="quant_lab",
+        repo_name="target_repo",
+        title="Audit target repo",
+        objective="Inspect repository health safely.",
+        adapter_type=AdapterType.CLI_AGENT,
+        risk_level=RiskLevel.READ_ONLY,
+        payload={"working_dir": str(repo_dir), "model": "gpt-5.4"},
+    )
+    res = await registry.dispatch(wo, portfolio, tmp_path, dry_run=False)
+    assert res.status == WorkOrderStatus.EXECUTED
+    assert res.dry_run is False
+    assert res.output_excerpt == "Clean Codex summary result"
+    args = captured["args"]
+    assert isinstance(args, list)
+    assert "--sandbox" in args and args[args.index("--sandbox") + 1] == "read-only"
+    assert "--cd" in args and args[args.index("--cd") + 1] == str(repo_dir)
+    assert "-m" in args and args[args.index("-m") + 1] == "gpt-5.4"
+    assert args[-1] == "-"
+    assert isinstance(captured["input_data"], bytes)
+    assert b"Audit target repo" in captured["input_data"]
+
+
+@pytest.mark.asyncio
 async def test_github_issue_adapter_demo_dry_run(tmp_path: Path) -> None:
     portfolio, _ = load_portfolio_config(demo=True)
     registry = AdapterRegistry()

@@ -162,10 +162,32 @@ def build_initial_ddl(dialect: SqlDialect) -> list[str]:
             created_at TEXT NOT NULL
         )
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS evolution_experiments (
+            experiment_id TEXT PRIMARY KEY,
+            mission_id TEXT NOT NULL DEFAULT '',
+            repo_path TEXT NOT NULL,
+            base_commit TEXT NOT NULL DEFAULT '',
+            generation INTEGER NOT NULL DEFAULT 1,
+            mode TEXT NOT NULL,
+            title TEXT NOT NULL,
+            verdict TEXT NOT NULL,
+            metric_name TEXT NOT NULL,
+            metric_before {flt},
+            metric_after {flt},
+            metric_delta {flt},
+            agent_count INTEGER NOT NULL DEFAULT 1,
+            wall_seconds {flt} NOT NULL DEFAULT 0,
+            total_tokens INTEGER NOT NULL DEFAULT 0,
+            record_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_managed_agents_mission ON managed_agents(mission_id, parent_id)",
         "CREATE INDEX IF NOT EXISTS idx_assignments_mission_round ON agent_assignments(mission_id, round_index)",
         "CREATE INDEX IF NOT EXISTS idx_approval_logs_thread ON approval_logs(thread_id, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_work_orders_thread_status ON work_orders(thread_id, status)",
+        "CREATE INDEX IF NOT EXISTS idx_evolution_experiments_repo ON evolution_experiments(repo_path, generation DESC, created_at DESC)",
     ]
 
 
@@ -213,6 +235,21 @@ async def apply_migrations(driver: BaseSqlDriver) -> list[str]:
             ),
         )
         newly_applied.append("0002_audit_and_inbound_events")
+
+    if "0003_evolution_experiments" not in applied:
+        await driver.execute(
+            """
+            INSERT INTO atg_schema_migrations (version, description, applied_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT (version) DO NOTHING
+            """,
+            (
+                "0003_evolution_experiments",
+                "Add evolution_experiments table for isolated worktree & RSI efficiency ledger",
+                utc_now_iso(),
+            ),
+        )
+        newly_applied.append("0003_evolution_experiments")
 
     return newly_applied
 

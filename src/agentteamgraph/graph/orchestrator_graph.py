@@ -269,7 +269,13 @@ def build_mission_graph(
     policy_engine = policy or PolicyEngine()
     active_secrets = secrets or SecretResolver()
     active_guardrails = guardrail_registry or build_default_guardrail_registry()
-    subagent_runner = runner or PromptSubAgentRunner(router=router, policy=policy_engine)
+    out_artifacts_dir = artifacts_dir or cfg_settings.artifacts_dir()
+    subagent_runner = runner or PromptSubAgentRunner(
+        router=router,
+        policy=policy_engine,
+        integrations=integrations,
+        artifacts_dir=out_artifacts_dir,
+    )
     team_lead_runner = deep_runner or DeepAgentTeamLeadRunner(
         router=getattr(subagent_runner, "router", None) or router,
         policy=policy_engine,
@@ -277,7 +283,6 @@ def build_mission_graph(
     )
     scanner = LocalWorkspaceScanner()
     adapter_registry = AdapterRegistry(settings=cfg_settings)
-    out_artifacts_dir = artifacts_dir or cfg_settings.artifacts_dir()
 
     async def compile_mission_manifest_node(state: MissionGraphState) -> dict[str, Any]:
         demo_mode = bool(state.get("demo_mode", force_demo))

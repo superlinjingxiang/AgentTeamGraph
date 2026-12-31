@@ -100,7 +100,12 @@ class AgentTeamRuntime:
         self.router = ModelRouter(settings=self.settings, force_demo=demo)
         self.policy_engine = PolicyEngine()
         self.agent_manager = AgentManagerService(self.app_store, policy=self.policy_engine)
-        self.prompt_runner = PromptSubAgentRunner(router=self.router, policy=self.policy_engine)
+        self.prompt_runner = PromptSubAgentRunner(
+            router=self.router,
+            policy=self.policy_engine,
+            integrations=self.integrations,
+            artifacts_dir=self.artifacts_dir,
+        )
         self.deep_runner = DeepAgentTeamLeadRunner(
             router=self.router,
             policy=self.policy_engine,

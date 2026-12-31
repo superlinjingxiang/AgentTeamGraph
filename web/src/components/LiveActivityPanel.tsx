@@ -11,6 +11,7 @@ import {
   Clock,
   FileCode2,
   FolderGit2,
+  GitBranch,
   Layers,
   LayoutGrid,
   LayoutList,
@@ -31,6 +32,8 @@ import {
 import { api } from "../api";
 import { formatClock, formatRelTime, type Locale, translate, useI18n } from "../i18n";
 import type {
+  AgentSpec,
+  MissionSummary,
   ObservedEvent,
   ObservedSessionDetail,
   ObservedSessionStatus,
@@ -55,6 +58,9 @@ import { StacklandsBoard } from "./StacklandsBoard";
 
 interface Props {
   onSnapshot?: (snap: SessionsSnapshotResponse) => void;
+  managedMissions?: MissionSummary[];
+  managedAgents?: AgentSpec[];
+  onOpenMission?: (missionId: string) => void;
 }
 
 type ViewMode = "deck" | "split" | "3d";
@@ -150,7 +156,12 @@ function renderEventBadge(ev: ObservedEvent, locale: Locale) {
   );
 }
 
-export function LiveActivityPanel({ onSnapshot }: Props) {
+export function LiveActivityPanel({
+  onSnapshot,
+  managedMissions = [],
+  managedAgents = [],
+  onOpenMission,
+}: Props) {
   const { locale, t } = useI18n();
   const [snapshot, setSnapshot] = useState<SessionsSnapshotResponse | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1051,6 +1062,45 @@ export function LiveActivityPanel({ onSnapshot }: Props) {
           scope: activeOnly ? t("live.scopeActive") : t("live.scopeAll"),
         })}
       </span>
+
+      {/* ATG Managed Mission Teams Bridge Banner */}
+      {managedMissions.length > 0 && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-500/30 bg-cyan-950/20 px-4 py-3 text-xs">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-200">
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("live.managedBannerTitle")}
+            </span>
+            <span className="font-medium text-slate-200">
+              {t("live.managedBannerDesc", {
+                missions: managedMissions.length,
+                agents: managedAgents.length,
+                cli: managedAgents.filter((a) => a.execution_mode === "cli_agent").length,
+              })}
+            </span>
+            {managedMissions.some((m) => m.status === "waiting_hitl") && (
+              <span className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                {t("live.managedPendingHitl", {
+                  count: managedMissions.filter((m) => m.status === "waiting_hitl").length,
+                })}
+              </span>
+            )}
+            <span className="truncate text-slate-400">
+              {t("live.managedLatest", { title: managedMissions[0].title })}
+            </span>
+          </div>
+          {onOpenMission && (
+            <button
+              type="button"
+              onClick={() => onOpenMission(managedMissions[0].mission_id)}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-cyan-400/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-500/25 ${DARK_FOCUS}`}
+            >
+              <span>{t("live.managedOpenTree")}</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </section>
+      )}
 
       {/* Unified Multi-Source Toolbar */}
       <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900/95 via-slate-900/80 to-slate-950 p-4 shadow-xl sm:p-5">

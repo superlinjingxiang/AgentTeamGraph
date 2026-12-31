@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   Bot,
+  Briefcase,
   Coins,
   FileText,
+  FlaskConical,
   GitBranch,
   Globe,
   LayoutDashboard,
@@ -13,6 +15,7 @@ import {
 import { api } from "./api";
 import { useI18n } from "./i18n";
 import { ApprovalInbox } from "./components/ApprovalInbox";
+import { EvolutionLedgerPanel } from "./components/EvolutionLedgerPanel";
 import { IntegrationsPanel } from "./components/IntegrationsPanel";
 import { LiveActivityPanel } from "./components/LiveActivityPanel";
 import { MissionPromptBar } from "./components/MissionPromptBar";
@@ -23,6 +26,7 @@ import { RevenueLedger } from "./components/RevenueLedger";
 import { formatShortTime, MISSION_STATUS_STYLES } from "./components/statusStyles";
 import { WarRoomChat } from "./components/WarRoomChat";
 import type {
+  AgentSpec,
   AgentSpawnPayload,
   ApprovalDecisionPayload,
   HealthResponse,
@@ -34,17 +38,38 @@ import type {
   PresetSummary,
 } from "./types";
 
-type TabId = "live" | "missions" | "approvals" | "overview" | "warroom" | "revenue" | "brief";
+type TabId =
+  | "live"
+  | "missions"
+  | "evolution"
+  | "approvals"
+  | "overview"
+  | "warroom"
+  | "revenue"
+  | "brief";
+
+const PORTFOLIO_MODE_STORAGE_KEY = "atg_ui_portfolio_mode_v1";
+const PORTFOLIO_ONLY_TABS: ReadonlySet<TabId> = new Set(["overview", "revenue", "brief"]);
+
+function readInitialPortfolioMode(): boolean {
+  try {
+    return window.localStorage.getItem(PORTFOLIO_MODE_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export function App() {
   const { locale, setLocale, t } = useI18n();
   const [tab, setTab] = useState<TabId>("live");
+  const [portfolioMode, setPortfolioMode] = useState<boolean>(readInitialPortfolioMode);
   const [liveActiveCount, setLiveActiveCount] = useState(0);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [data, setData] = useState<OverviewResponse | null>(null);
   const [presets, setPresets] = useState<PresetSummary[]>([]);
   const [integrations, setIntegrations] = useState<IntegrationSummary[]>([]);
   const [missions, setMissions] = useState<MissionSummary[]>([]);
+  const [managedAgents, setManagedAgents] = useState<AgentSpec[]>([]);
   const [selectedMissionId, setSelectedMissionId] = useState<string | null>(null);
   const [missionReport, setMissionReport] = useState<MissionReportResponse | null>(null);
   const [missionPending, setMissionPending] = useState<MissionPendingApproval | null>(null);
@@ -55,17 +80,19 @@ export function App() {
 
   const loadBase = useCallback(async () => {
     try {
-      const [hRes, ovRes, pRes, iRes, mRes] = await Promise.all([
+      const [hRes, ovRes, pRes, iRes, mRes, aRes] = await Promise.all([
         api.getHealth(),
         api.getOverview(),
         api.getPresets(),
         api.getIntegrations().catch(() => ({ count: 0, profiles: [] as IntegrationSummary[] })),
         api.listMissions(),
+        api.listAgents().catch(() => ({ count: 0, agents: [] as AgentSpec[], tree: [] })),
       ]);
       setHealth(hRes);
       setData(ovRes);
       setPresets(pRes.presets);
       setIntegrations(iRes.profiles);
+      setManagedAgents(aRes.agents);
 
       const summaries: MissionSummary[] =
         mRes.summaries ??
@@ -305,6 +332,21 @@ export function App() {
   const totalApprovalBadge = legacyPendingCount + waitingMissions.length;
   const activeThreadId = data?.latest_plan?.thread_id ?? "warroom-default";
 
+  const togglePortfolioMode = () => {
+    setPortfolioMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(PORTFOLIO_MODE_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // Ignore storage restrictions.
+      }
+      if (!next && PORTFOLIO_ONLY_TABS.has(tab)) {
+        setTab("live");
+      }
+      return next;
+    });
+  };
+
   const tabs: Array<{ id: TabId; label: string; icon: React.ReactNode; badge?: number }> = [
     {
       id: "live",
@@ -319,19 +361,36 @@ export function App() {
       badge: missions.length > 0 ? missions.length : undefined,
     },
     {
+      id: "evolution",
+      label: t("tab.evolution"),
+      icon: <FlaskConical className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
       id: "approvals",
       label: t("tab.approvals"),
       icon: <ShieldCheck className="h-4 w-4" aria-hidden="true" />,
       badge: totalApprovalBadge > 0 ? totalApprovalBadge : undefined,
     },
-    {
-      id: "overview",
-      label: t("tab.overview"),
-      icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
-    },
     { id: "warroom", label: t("tab.warroom"), icon: <Bot className="h-4 w-4" aria-hidden="true" /> },
-    { id: "revenue", label: t("tab.revenue"), icon: <Coins className="h-4 w-4" aria-hidden="true" /> },
-    { id: "brief", label: t("tab.brief"), icon: <FileText className="h-4 w-4" aria-hidden="true" /> },
+    ...(portfolioMode
+      ? [
+          {
+            id: "overview" as const,
+            label: t("tab.overview"),
+            icon: <LayoutDashboard className="h-4 w-4" aria-hidden="true" />,
+          },
+          {
+            id: "revenue" as const,
+            label: t("tab.revenue"),
+            icon: <Coins className="h-4 w-4" aria-hidden="true" />,
+          },
+          {
+            id: "brief" as const,
+            label: t("tab.brief"),
+            icon: <FileText className="h-4 w-4" aria-hidden="true" />,
+          },
+        ]
+      : []),
   ];
 
   if (!data) {
@@ -405,6 +464,22 @@ export function App() {
               ))}
             </nav>
 
+            {/* Optional Solo-Founder Portfolio Preset Toggle (Hidden by default) */}
+            <button
+              type="button"
+              aria-pressed={portfolioMode}
+              title={t("app.portfolioModeTitle")}
+              onClick={togglePortfolioMode}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950 ${
+                portfolioMode
+                  ? "border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                  : "border-slate-700 bg-slate-900/90 text-slate-400 hover:border-slate-600 hover:text-slate-100"
+              }`}
+            >
+              <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{t("app.portfolioMode")}</span>
+            </button>
+
             {/* Top Header Language Toggle (中文 / EN) */}
             <div
               role="group"
@@ -463,6 +538,12 @@ export function App() {
         {tab === "live" && (
           <LiveActivityPanel
             onSnapshot={(snap) => setLiveActiveCount(snap.active_count)}
+            managedMissions={missions}
+            managedAgents={managedAgents}
+            onOpenMission={(mid) => {
+              setSelectedMissionId(mid);
+              setTab("missions");
+            }}
           />
         )}
 
@@ -571,6 +652,8 @@ export function App() {
           </div>
         )}
 
+        {tab === "evolution" && <EvolutionLedgerPanel />}
+
         {tab === "approvals" && (
           <div className="space-y-5">
             {waitingMissions.length > 0 && (
@@ -607,7 +690,7 @@ export function App() {
           </div>
         )}
 
-        {tab === "overview" && (
+        {portfolioMode && tab === "overview" && (
           <div className="space-y-6">
             <NorthStarBar data={data} busy={busy} onScan={handleScan} onRunPlan={handleRunPlan} />
             <PortfolioGrid data={data} />
@@ -618,9 +701,11 @@ export function App() {
           <WarRoomChat threadId={activeThreadId} runEvents={data.run_events} />
         )}
 
-        {tab === "revenue" && <RevenueLedger data={data} onAddRevenue={handleAddRevenue} />}
+        {portfolioMode && tab === "revenue" && (
+          <RevenueLedger data={data} onAddRevenue={handleAddRevenue} />
+        )}
 
-        {tab === "brief" && (
+        {portfolioMode && tab === "brief" && (
           <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
             <h2 className="mb-3 text-sm font-semibold text-cyan-300">{t("brief.title")}</h2>
             <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-slate-200">

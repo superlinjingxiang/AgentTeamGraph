@@ -8,7 +8,11 @@ from typing import Annotated, Any, Literal, TypeVar
 import yaml
 from pydantic import BaseModel, Field
 
-from agentteamgraph.core.schemas import AdaptersConfig, GitHubConfig
+from agentteamgraph.core.schemas import (
+    DEFAULT_CODEX_ARGS_TEMPLATE,
+    AdaptersConfig,
+    GitHubConfig,
+)
 
 ProfileT = TypeVar("ProfileT", bound="BaseIntegrationProfile")
 
@@ -215,7 +219,8 @@ class CliAgentIntegrationProfile(BaseIntegrationProfile):
 
     kind: Literal["cli_agent"] = "cli_agent"
     command: str = "codex"
-    args_template: list[str] = Field(default_factory=lambda: ["exec", "{prompt_file}"])
+    args_template: list[str] = Field(default_factory=lambda: list(DEFAULT_CODEX_ARGS_TEMPLATE))
+    model: str | None = None
     working_dir_policy: str = "repo_local_path"
     timeout_seconds: int = Field(default=600, ge=30, le=3600)
 
@@ -223,6 +228,7 @@ class CliAgentIntegrationProfile(BaseIntegrationProfile):
         return {
             **super().safe_summary(),
             "command": self.command,
+            "model": self.model,
             "working_dir_policy": self.working_dir_policy,
         }
 

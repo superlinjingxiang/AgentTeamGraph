@@ -360,3 +360,96 @@ async def test_runtime_init_mission_and_assign_task_end_to_end(tmp_path: Path) -
     assert persisted_writer is not None
     assert persisted_writer.status == AgentStatus.PROPOSED
     assert await rt.app_store.list_assignments(agent_id=proposed_writer.agent_id) == []
+
+
+@pytest.mark.asyncio
+async def test_prompt_runner_filters_cache_dirs_and_runs_cli_agent_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from agentteamgraph.adapters.cli_agent import CliExecutionOutcome
+    from agentteamgraph.agents import prompt_runner as pr_mod
+    from agentteamgraph.core.schemas import ExecutionMode, WorkspaceMount
+
+    proj = _create_sample_project(tmp_path)
+    for cache_dir in (".mypy_cache", ".pytest_cache", ".ruff_cache", ".uv-cache", ".venv"):
+        (proj / cache_dir).mkdir(exist_ok=True)
+        (proj / cache_dir / "junk.txt").write_text("cache", encoding="utf-8")
+
+    ws = WorkspaceMount(name="demo_service", root_path=str(proj))
+    mission = MissionSpec(
+        title="CLI Subagent Audit",
+        raw_prompt="Inspect demo_service via local Codex CLI.",
+        objective="Inspect demo_service via local Codex CLI.",
+        workspaces=[ws],
+    )
+    agent = AgentSpec(
+        mission_id=mission.mission_id,
+        parent_id="agt_root",
+        depth=1,
+        name="codex_reader",
+        role="Codex Code Auditor",
+        mission="Audit demo_service",
+        system_prompt="Audit demo_service read-only.",
+        workspace_ids=[ws.id],
+        allowed_paths=[str(proj)],
+        risk_ceiling=RiskLevel.WRITE_LOW,
+        execution_mode=ExecutionMode.CLI_AGENT,
+        status=AgentStatus.IDLE,
+    )
+    assignment = AgentAssignment(
+        mission_id=mission.mission_id,
+        agent_id=agent.agent_id,
+        title="Inspect billing module",
+        instruction="Verify invoice.py and tests.",
+        dry_run=False,
+    )
+
+    runner = PromptSubAgentRunner(policy=PolicyEngine(), artifacts_dir=tmp_path / "artifacts")
+
+    # 1. Cache directories must never crowd out real source files in collected evidence.
+    evidence = runner._collect_safe_evidence_paths(
+        scoped_workspaces=[ws],
+        agent=agent,
+        assignment=assignment,
+        telemetry=[],
+    )
+    assert all(
+        bad not in item
+        for item in evidence
+        for bad in (".mypy_cache", ".pytest_cache", ".ruff_cache", ".uv-cache", ".venv")
+    )
+    assert any("README.md" in item or "src" in item for item in evidence)
+
+    # 2. Live CLI_AGENT run clamps read-only workspace to READ_ONLY sandbox & strips denied paths.
+    seen: dict[str, Any] = {}
+
+    async def fake_run_cli_prompt(**kwargs: Any) -> CliExecutionOutcome:
+        seen.update(kwargs)
+        return CliExecutionOutcome(
+            ok=True,
+            returncode=0,
+            final_message=(
+                '{"status":"completed","summary":"Verified billing invoice helper.",'
+                '"key_findings":["total() adds a and b cleanly."],'
+                f'"evidence_paths":["{(proj / "src" / "billing" / "invoice.py").as_posix()}","demo_service/.env"],'
+                '"blockers":[],"needs_human_input":false,"human_question":""}'
+            ),
+        )
+
+    monkeypatch.setattr(pr_mod, "run_cli_agent_prompt", fake_run_cli_prompt)
+
+    feedback = await runner.run_assignment(
+        mission=mission,
+        agent=agent,
+        assignment=assignment,
+        telemetry=[],
+        demo_mode=False,
+    )
+    assert seen["risk_level"] == RiskLevel.READ_ONLY
+    assert seen["output_schema_file"] is not None
+    assert feedback.status == "completed"
+    assert feedback.summary == "Verified billing invoice helper."
+    assert feedback.key_findings == ["total() adds a and b cleanly."]
+    assert "demo_service/src/billing/invoice.py" in feedback.evidence_paths
+    assert all(".env" not in p for p in feedback.evidence_paths)

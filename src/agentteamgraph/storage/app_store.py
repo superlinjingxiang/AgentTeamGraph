@@ -21,6 +21,11 @@ from agentteamgraph.core.schemas import (
     WorkOrder,
     WorkOrderStatus,
 )
+from agentteamgraph.evolution.schemas import (
+    EvolutionMode,
+    ExperimentRecord,
+    ExperimentVerdict,
+)
 from agentteamgraph.storage.drivers import (
     BaseSqlDriver,
     PostgresSqlDriver,
@@ -29,6 +34,7 @@ from agentteamgraph.storage.drivers import (
 )
 from agentteamgraph.storage.migrations import apply_migrations
 from agentteamgraph.storage.repositories import (
+    EvolutionRepository,
     ExecutionRepository,
     LegacyPortfolioRepository,
     MissionRepository,
@@ -68,6 +74,7 @@ class AppStore:
         self.missions = MissionRepository(self.driver)
         self.executions = ExecutionRepository(self.driver)
         self.portfolio = LegacyPortfolioRepository(self.driver)
+        self.evolution = EvolutionRepository(self.driver)
 
     @property
     def dialect(self) -> SqlDialect:
@@ -302,6 +309,51 @@ class AppStore:
         limit: int = 50,
     ) -> list[EvaluationVerdict]:
         return await self.missions.list_mission_rounds(mission_id, limit=limit)
+
+    # ------------------------------------------------------------------
+    # Evolution & Efficiency Ledger Repository delegations
+    # ------------------------------------------------------------------
+
+    async def save_experiment(self, record: ExperimentRecord) -> None:
+        await self.evolution.save_experiment(record)
+
+    async def get_experiment(self, experiment_id: str) -> ExperimentRecord | None:
+        return await self.evolution.get_experiment(experiment_id)
+
+    async def list_experiments(
+        self,
+        *,
+        repo_path: str | None = None,
+        mission_id: str | None = None,
+        mode: EvolutionMode | None = None,
+        limit: int = 50,
+    ) -> list[ExperimentRecord]:
+        return await self.evolution.list_experiments(
+            repo_path=repo_path,
+            mission_id=mission_id,
+            mode=mode,
+            limit=limit,
+        )
+
+    async def update_experiment_verdict(
+        self,
+        experiment_id: str,
+        verdict: ExperimentVerdict,
+        *,
+        lesson: str = "",
+    ) -> ExperimentRecord | None:
+        return await self.evolution.update_experiment_verdict(
+            experiment_id,
+            verdict,
+            lesson=lesson,
+        )
+
+    async def get_efficiency_summary(
+        self,
+        *,
+        repo_path: str | None = None,
+    ) -> dict[str, Any]:
+        return await self.evolution.get_efficiency_summary(repo_path=repo_path)
 
 
 def create_app_store(

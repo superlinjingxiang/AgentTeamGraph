@@ -35,6 +35,14 @@ from agentteamgraph.core.schemas import (
     SubAgentProfile,
     WorkOrderStatus,
 )
+from agentteamgraph.evolution import (
+    CandidateTask,
+    EvaluatorSpec,
+    EvolutionEngine,
+    EvolutionMode,
+    ExperimentVerdict,
+    WorktreeError,
+)
 from agentteamgraph.graph.runtime import AgentTeamRuntime
 from agentteamgraph.observers import (
     AntigravityTranscriptObserver,
@@ -114,6 +122,25 @@ class AgentSpawnRequest(BaseModel):
 class AgentTerminateRequest(BaseModel):
     reason: str = "terminated by executive"
     cascade: bool = True
+
+
+class ExperimentRunRequest(BaseModel):
+    repo_path: str
+    title: str
+    objective: str
+    mode: EvolutionMode = EvolutionMode.TOURNAMENT
+    evaluator: EvaluatorSpec
+    candidates: list[CandidateTask] = Field(min_length=1, max_length=6)
+    mission_id: str = ""
+    dry_run: bool = True
+    max_concurrency: int = Field(default=3, ge=1, le=6)
+    candidate_timeout_seconds: int = Field(default=300, ge=30, le=1800)
+    require_hitl_review: bool = True
+
+
+class ExperimentVerdictUpdateRequest(BaseModel):
+    verdict: ExperimentVerdict
+    lesson: str = ""
 
 
 def create_app(
@@ -573,7 +600,7 @@ def create_app(
             status=status,
             parent_id=parent_id,
         )
-        tree = await runtime.agent_manager.get_agent_tree(mission_id) if mission_id else []
+        tree = await runtime.agent_manager.get_agent_tree(mission_id)
         return {
             "count": len(agents),
             "agents": [a.model_dump(mode="json") for a in agents],
@@ -649,6 +676,97 @@ def create_app(
             "count": len(presets),
             "presets": presets,
         }
+
+    # ------------------------------------------------------------------
+    # Evolution & Parallel Worktree Experiment Ledger Endpoints
+    # ------------------------------------------------------------------
+
+    @api.get("/api/experiments")
+    async def list_experiments(
+        repo_path: str | None = None,
+        mission_id: str | None = None,
+        mode: EvolutionMode | None = None,
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        bounded = max(1, min(200, limit))
+        records = await runtime.app_store.list_experiments(
+            repo_path=repo_path,
+            mission_id=mission_id,
+            mode=mode,
+            limit=bounded,
+        )
+        summary = await runtime.app_store.get_efficiency_summary(repo_path=repo_path)
+        return {
+            "count": len(records),
+            "summary": summary,
+            "experiments": [r.model_dump(mode="json") for r in records],
+        }
+
+    @api.get("/api/experiments/{experiment_id}")
+    async def get_experiment(experiment_id: str) -> dict[str, Any]:
+        record = await runtime.app_store.get_experiment(experiment_id)
+        if record is None:
+            raise HTTPException(
+                status_code=404, detail=f"Experiment `{experiment_id}` not found."
+            )
+        return record.model_dump(mode="json")
+
+    @api.post("/api/experiments/run")
+    async def run_experiment(
+        req: ExperimentRunRequest,
+        _actor: ActorContext = _require_roles(Role.OPERATOR),
+    ) -> dict[str, Any]:
+        engine = EvolutionEngine(
+            artifacts_dir=runtime.artifacts_dir,
+            integrations=runtime.integrations,
+            app_store=runtime.app_store,
+        )
+        try:
+            if req.dry_run:
+                return await engine.preview_generation(
+                    repo_path=req.repo_path,
+                    title=req.title,
+                    objective=req.objective,
+                    mode=req.mode,
+                    evaluator=req.evaluator,
+                    candidates=req.candidates,
+                    mission_id=req.mission_id,
+                )
+            record = await engine.run_generation(
+                repo_path=req.repo_path,
+                title=req.title,
+                objective=req.objective,
+                mode=req.mode,
+                evaluator=req.evaluator,
+                candidates=req.candidates,
+                mission_id=req.mission_id,
+                max_concurrency=req.max_concurrency,
+                candidate_timeout_seconds=req.candidate_timeout_seconds,
+                require_hitl_review=req.require_hitl_review,
+            )
+            return {
+                "dry_run": False,
+                "experiment": record.model_dump(mode="json"),
+            }
+        except (WorktreeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/experiments/{experiment_id}/verdict")
+    async def update_experiment_verdict(
+        experiment_id: str,
+        req: ExperimentVerdictUpdateRequest,
+        _actor: ActorContext = _require_roles(Role.APPROVER),
+    ) -> dict[str, Any]:
+        updated = await runtime.app_store.update_experiment_verdict(
+            experiment_id,
+            req.verdict,
+            lesson=req.lesson,
+        )
+        if updated is None:
+            raise HTTPException(
+                status_code=404, detail=f"Experiment `{experiment_id}` not found."
+            )
+        return updated.model_dump(mode="json")
 
     # ------------------------------------------------------------------
     # Live Read-Only Session Observer Endpoints (Antigravity, etc.)
