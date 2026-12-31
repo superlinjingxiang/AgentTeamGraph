@@ -17,6 +17,25 @@ This repository is an open-source **LangGraph** hierarchical multi-agent executi
 - `src/agentteamgraph/cli/main.py` & `src/agentteamgraph/server/app.py`: Typer CLI (`atg`) and FastAPI backend (with optional RBAC and inbound approval webhooks).
 - `web/`: Vite + React + TypeScript + Tailwind Command Center UI.
 
+## Architecture Principles (First-Principles, Abstraction & Config Isolation)
+
+This repository is engineered as a long-lived, systematic control plane — **never** a collection of ad-hoc scripts or one-off API calls. Every change must adhere to:
+
+1. **First-Principles Engineering**:
+   - Before writing code, strip the problem down to its core invariants, domain boundaries, and root causes.
+   - Refactor root-cause couplings rather than stacking temporary shims or workarounds onto legacy debt.
+   - Keep domain contracts minimal, explicit, and strongly typed (Pydantic / `StrEnum` / `ABC`).
+
+2. **Foresighted Abstraction & Base-Class Inheritance**:
+   - Model cross-cutting lifecycles (validation, retry/backoff, timeouts, dry-run, audit artifacts, secret redaction, SQL dialect adaptation, authentication) inside abstract base classes and Template Methods (`BaseWorkerAdapter`, `BaseHttpIntegrationAdapter`, `BaseSubprocessAdapter`, `BaseProtocolBridgeAdapter`, `BaseSqlDriver`, `BaseCheckpointerProvider`, `BaseAuthProvider`, `BaseInboundApprovalChannel`, `BaseGuardrail`, `BaseSecretProvider`).
+   - Encapsulate varying protocols and credentials behind pluggable strategies (`HttpAuthStrategy`, `BaseMcpTransport`, `WorkspaceScanProfile`) so adding new enterprise platforms (e.g. Slack, DingTalk, Gitea, GitHub Actions, Vault) requires only a thin subclass — never copy-pasted HTTP/SQL/subprocess boilerplate.
+   - Preserve strict **unidirectional dependencies**: interface and infrastructure layers depend on domain abstractions; core orchestration (`graph/`, `core/`) must never hardcode imports of specific domain presets or vendor-specific details.
+
+3. **Strict 3-Tier Configuration & Secret Isolation**:
+   - **Layer 1 — Infrastructure Settings (`config/settings.py`)**: process-level DB/pool, LLM routing, auth/RBAC, and execution limits from env / `.env`. Never persisted into mission state or exposed to LLMs.
+   - **Layer 2 — External Integration Registry (`config/integrations.py` + `config/secrets.py`)**: named, allowlisted integration profiles stored outside the repo in gitignored `.local/integrations.yaml`, referencing credentials strictly via `SecretRef` (`env:` / `file:` / extensible `BaseSecretProvider`).
+   - **Layer 3 — Business Intent (`MissionSpec` / `WorkOrder` / `PresetSpec`)**: pure domain goals, workspace scopes, budgets, and symbolic `profile_id` references only — zero raw endpoints, tokens, or secrets in persisted manifests, previews, logs, or dispatch excerpts.
+
 ## Technical Planning & Reuse-First Policy
 
 When doing technical planning, architecture design, or adding new capabilities:
