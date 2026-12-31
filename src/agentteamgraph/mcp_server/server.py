@@ -9,6 +9,7 @@ from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from agentteamgraph.adapters.context import AdapterExecutionContext
 from agentteamgraph.adapters.registry import AdapterRegistry
 from agentteamgraph.core.config import RuntimeSettings
 from agentteamgraph.core.policy import PolicyViolation
@@ -663,6 +664,128 @@ def create_mcp_server(
         except (KeyError, LookupError, ValueError) as exc:
             return _json_dumps({"error": str(exc)})
         return _json_dumps(report)
+
+    @mcp.tool()
+    async def atg_list_integrations(kind: str = "") -> str:
+        """List safe summaries of configured Layer-2 integration profiles (MCP, Feishu, GitLab, Jenkins, CLI)."""
+        rt = _runtime()
+        kind_filter = kind.strip().lower() or None
+        profiles = rt.integrations.list_safe_summaries(kind=kind_filter)
+        return _json_dumps({"count": len(profiles), "profiles": profiles})
+
+    @mcp.tool()
+    async def atg_check_integration(profile_id: str) -> str:
+        """Probe a configured integration profile (e.g. remote MCP connectivity/tools or required SecretRefs)."""
+        rt = _runtime()
+        pid = profile_id.strip()
+        profile = rt.integrations.get(pid)
+        if profile is None:
+            return _json_dumps(
+                {"healthy": False, "error": f"Integration profile `{pid}` not found."}
+            )
+
+        kind_to_adapter: dict[str, AdapterType] = {
+            "mcp": AdapterType.MCP_TOOL,
+            "feishu": AdapterType.FEISHU,
+            "gitlab": AdapterType.GITLAB,
+            "github": AdapterType.GITHUB_ISSUE,
+            "jenkins": AdapterType.JENKINS,
+            "cli_agent": AdapterType.CLI_AGENT,
+            "local_tool": AdapterType.LOCAL_TOOL,
+        }
+        adapter_type = kind_to_adapter.get(profile.kind)
+        if adapter_type is None:
+            return _json_dumps(
+                {"healthy": False, "error": f"No adapter mapped for profile kind `{profile.kind}`."}
+            )
+
+        ctx = AdapterExecutionContext(
+            artifacts_dir=rt.artifacts_dir,
+            dry_run=True,
+            integrations=rt.integrations,
+            secrets=rt.secrets,
+            settings=rt.settings,
+        )
+        registry = AdapterRegistry(settings=rt.settings)
+        hc = await registry.get(adapter_type).health_check(ctx, profile_id=pid)
+        return _json_dumps(hc.model_dump(mode="json"))
+
+    @mcp.tool()
+    async def atg_dispatch_work_order(
+        adapter_type: str,
+        title: str,
+        objective: str,
+        integration_profile_id: str = "",
+        repo_name: str = "",
+        risk_level: str = "write_low",
+        payload_json: str = "{}",
+        dry_run: bool = True,
+        mission_id: str = "",
+        agent_id: str = "",
+    ) -> str:
+        """Validate and dispatch a typed WorkOrder through any registered adapter (dry_run=True by default)."""
+        try:
+            a_type = AdapterType(adapter_type.strip().lower())
+        except ValueError:
+            return _json_dumps(
+                {
+                    "error": f"Invalid adapter_type `{adapter_type}`. "
+                    f"Valid: {[a.value for a in AdapterType]}"
+                }
+            )
+        try:
+            r_level = RiskLevel(risk_level.strip().lower())
+        except ValueError:
+            return _json_dumps(
+                {
+                    "error": f"Invalid risk_level `{risk_level}`. Valid: {[r.value for r in RiskLevel]}"
+                }
+            )
+        try:
+            payload = json.loads(payload_json) if payload_json.strip() else {}
+            if not isinstance(payload, dict):
+                raise ValueError("payload_json must be a JSON object.")
+        except (json.JSONDecodeError, ValueError) as exc:
+            return _json_dumps({"error": f"Invalid payload_json: {exc}"})
+
+        rt = _runtime()
+        await rt.initialize()
+        mission = await rt.app_store.get_mission(mission_id.strip()) if mission_id.strip() else None
+        agent = await rt.app_store.get_agent(agent_id.strip()) if agent_id.strip() else None
+
+        wo = WorkOrder(
+            track_id=mission.mission_id if mission else "mcp_direct",
+            repo_name=repo_name.strip() or (mission.title if mission else "direct"),
+            title=title.strip(),
+            objective=objective.strip(),
+            adapter_type=a_type,
+            risk_level=r_level,
+            integration_profile_id=integration_profile_id.strip() or None,
+            payload=payload,
+            status=WorkOrderStatus.APPROVED,
+            agent_id=agent.agent_id if agent else "",
+        )
+        try:
+            rt.policy_engine.validate_work_orders([wo], mission=mission, agent=agent)
+        except PolicyViolation as exc:
+            return _json_dumps(
+                {"status": "rejected", "error": str(exc), "error_type": "policy_violation"}
+            )
+
+        ctx = AdapterExecutionContext(
+            artifacts_dir=rt.artifacts_dir,
+            dry_run=dry_run,
+            integrations=rt.integrations,
+            secrets=rt.secrets,
+            settings=rt.settings,
+            mission=mission,
+            agent=agent,
+            policy=rt.policy_engine,
+        )
+        registry = AdapterRegistry(settings=rt.settings)
+        preview = registry.preview(wo, ctx)
+        res = await registry.dispatch(wo, ctx=ctx)
+        return _json_dumps({"preview": preview, "result": res.model_dump(mode="json")})
 
     return mcp
 

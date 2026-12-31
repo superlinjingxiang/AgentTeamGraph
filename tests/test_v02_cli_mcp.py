@@ -46,6 +46,9 @@ V02_MCP_TOOLS: set[str] = {
     "atg_run_mission",
     "atg_resume_approval",
     "atg_get_mission_report",
+    "atg_list_integrations",
+    "atg_check_integration",
+    "atg_dispatch_work_order",
 }
 
 
@@ -407,6 +410,67 @@ async def test_mcp_v02_end_to_end_control_plane_workflow(tmp_path: Path) -> None
         {"mission_id": mission_id, "include_agent_feedbacks": False},
     )
     assert report_no_fb["assignments"] == []
+
+
+@pytest.mark.asyncio
+async def test_mcp_integration_tools_use_dotenv_and_enforce_policy(tmp_path: Path) -> None:
+    local_dir = tmp_path / ".local"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".env").write_text(
+        "SMOKE_CHAT_FEISHU_URL=https://open.feishu.cn/open-apis/bot/v2/hook/mock-dotenv\n",
+        encoding="utf-8",
+    )
+    (local_dir / "integrations.yaml").write_text(
+        """
+version: "1"
+profiles:
+  - id: chat_feishu
+    kind: feishu
+    mode: webhook
+    webhook_url_ref: env:SMOKE_CHAT_FEISHU_URL
+  - id: chat_feishu_missing
+    kind: feishu
+    mode: webhook
+    webhook_url_ref: env:MISSING_FEISHU_URL_999
+""",
+        encoding="utf-8",
+    )
+    settings = _prepare_demo_root(tmp_path)
+    # demo=False so runtime loads .env and .local/integrations.yaml
+    server = create_mcp_server(root_dir=tmp_path, demo=False, settings=settings)
+
+    listed = await _call_tool_json(server, "atg_list_integrations", {"kind": "feishu"})
+    assert listed["count"] == 2
+    assert {p["id"] for p in listed["profiles"]} == {"chat_feishu", "chat_feishu_missing"}
+    assert all("webhook_url_ref" not in p for p in listed["profiles"])
+
+    hc_ok = await _call_tool_json(server, "atg_check_integration", {"profile_id": "chat_feishu"})
+    assert hc_ok["healthy"] is True
+    assert "webhook_url_ref" in hc_ok["details"]["resolved_ref_fields"]
+
+    hc_missing = await _call_tool_json(
+        server, "atg_check_integration", {"profile_id": "chat_feishu_missing"}
+    )
+    assert hc_missing["healthy"] is False
+    assert "webhook_url_ref" in hc_missing["details"]["missing_ref_fields"]
+
+    # Dry-run dispatch through generic MCP tool succeeds safely
+    dispatched = await _call_tool_json(
+        server,
+        "atg_dispatch_work_order",
+        {
+            "adapter_type": "feishu",
+            "integration_profile_id": "chat_feishu",
+            "title": "Smoke card",
+            "objective": "Verify MCP integration dispatch",
+            "risk_level": "write_low",
+            "payload_json": json.dumps({"action": "send_message", "message": "hello"}),
+            "dry_run": True,
+        },
+    )
+    assert dispatched["result"]["status"] == "executed"
+    assert dispatched["result"]["dry_run"] is True
+    assert "mock-dotenv" not in dispatched["preview"]
 
 
 # ---------------------------------------------------------------------------

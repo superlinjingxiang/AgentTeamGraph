@@ -13,7 +13,7 @@ This repository is an open-source **LangGraph** hierarchical multi-agent executi
 - `src/agentteamgraph/packs/`: Pluggable LangGraph Track Pack subgraphs (`content_media`, `quant_research`, `opportunity_discovery`) re-exported from `presets/solo_founder`.
 - `src/agentteamgraph/adapters/`: Layered Layer-2 worker adapter hierarchy (`BaseWorkerAdapter` -> `BaseHttpIntegrationAdapter` / `BaseSubprocessAdapter` / `BaseProtocolBridgeAdapter` / `BaseArtifactAdapter`), concrete adapters (`execplan_export`, `github_issue`, `gitlab`, `jenkins`, `feishu`, `cli_agent`, `local_tool`, multi-transport `mcp_bridge`), and `InboundApprovalGateway`.
 - `src/agentteamgraph/graph/`: Autonomous mission control-plane `StateGraph` (`orchestrator_graph.py`), solo-founder `ceo_graph.py` with `Send()` fan-out + `interrupt()` HITL, and `AgentTeamRuntime` (`runtime.py`).
-- `src/agentteamgraph/mcp_server/server.py`: Zero-API-key FastMCP server (`atg mcp`) exposing 9 `atg_*` control-plane tools and 8 `atg_portfolio_*` solo-founder tools.
+- `src/agentteamgraph/mcp_server/server.py`: Zero-API-key FastMCP server (`atg mcp`) exposing 12 `atg_*` control-plane & integration tools and 8 `atg_portfolio_*` solo-founder tools.
 - `src/agentteamgraph/cli/main.py` & `src/agentteamgraph/server/app.py`: Typer CLI (`atg`) and FastAPI backend (with optional RBAC and inbound approval webhooks).
 - `web/`: Vite + React + TypeScript + Tailwind Command Center UI.
 

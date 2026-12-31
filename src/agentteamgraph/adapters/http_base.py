@@ -13,7 +13,11 @@ from typing import Any, Generic, TypeVar
 import httpx
 
 from agentteamgraph.adapters.base import BaseWorkerAdapter
-from agentteamgraph.adapters.context import AdapterCategory, AdapterExecutionContext
+from agentteamgraph.adapters.context import (
+    AdapterCategory,
+    AdapterExecutionContext,
+    HealthCheckResult,
+)
 from agentteamgraph.config.integrations import BaseIntegrationProfile
 from agentteamgraph.config.secrets import SecretResolver
 from agentteamgraph.core.schemas import RiskLevel, WorkOrder
@@ -380,6 +384,75 @@ class BaseHttpIntegrationAdapter(BaseWorkerAdapter, Generic[ProfileT]):
 
         assert last_exc is not None
         raise last_exc
+
+    async def health_check(
+        self,
+        ctx: AdapterExecutionContext,
+        *,
+        profile_id: str | None = None,
+    ) -> HealthCheckResult:
+        """Verify profile configuration and SecretRef resolvability without exposing raw secrets."""
+        profile = (
+            ctx.integrations.get_typed(profile_id, self.profile_cls)
+            if profile_id
+            else ctx.integrations.first_of_kind(self.profile_cls)
+        )
+        if profile is None:
+            return HealthCheckResult(
+                healthy=False,
+                adapter_type=self.adapter_type,
+                profile_id=profile_id,
+                summary=(
+                    f"Integration profile `{profile_id or self.profile_kind}` "
+                    f"(kind=`{self.profile_kind}`) is not configured."
+                ),
+            )
+        if not profile.enabled:
+            return HealthCheckResult(
+                healthy=False,
+                adapter_type=self.adapter_type,
+                profile_id=profile.id,
+                summary=f"Integration profile `{profile.id}` is disabled.",
+            )
+
+        required_refs: list[str] = list(self._required_secret_ref_fields(profile))
+        missing_refs: list[str] = []
+        resolved_refs: list[str] = []
+        for field_name in required_refs:
+            ref_val = getattr(profile, field_name, None)
+            if ref_val and ctx.secrets.resolve_ref(str(ref_val), required=False):
+                resolved_refs.append(field_name)
+            else:
+                missing_refs.append(field_name)
+
+        healthy = len(missing_refs) == 0
+        summary = (
+            f"Profile `{profile.id}` ({self.profile_kind}) ready."
+            if healthy
+            else f"Profile `{profile.id}` missing resolvable secret ref(s): {missing_refs}."
+        )
+        return HealthCheckResult(
+            healthy=healthy,
+            adapter_type=self.adapter_type,
+            profile_id=profile.id,
+            summary=summary,
+            details={
+                "resolved_ref_fields": resolved_refs,
+                "missing_ref_fields": missing_refs,
+            },
+        )
+
+    @staticmethod
+    def _required_secret_ref_fields(profile: ProfileT) -> tuple[str, ...]:
+        """Return profile attribute names that must resolve cleanly for live calls."""
+        mode = getattr(profile, "mode", None)
+        if profile.kind == "feishu":
+            return ("webhook_url_ref",) if mode == "webhook" else ("app_id_ref", "app_secret_ref")
+        if profile.kind == "gitlab":
+            return ("token_ref",)
+        if profile.kind == "jenkins":
+            return ("user_ref", "token_ref")
+        return ()
 
 
 class BaseNotificationAdapter(BaseHttpIntegrationAdapter[ProfileT], Generic[ProfileT]):
