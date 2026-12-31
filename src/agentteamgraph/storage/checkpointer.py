@@ -52,6 +52,7 @@ from agentteamgraph.core.schemas import (
     WorkspaceAccessMode,
     WorkspaceMount,
 )
+from agentteamgraph.storage.drivers import ensure_postgres_compatible_event_loop
 
 ALLOWED_MSGPACK_MODULES: list[tuple[str, str]] = [
     ("agentteamgraph.core.schemas", cls.__name__)
@@ -174,6 +175,7 @@ class PostgresCheckpointerProvider(BaseCheckpointerProvider):
                     "PostgreSQL checkpointer requires optional extra `[postgres]`. "
                     "Install with `uv sync --extra postgres`."
                 )
+            ensure_postgres_compatible_event_loop()
             from psycopg.rows import dict_row
             from psycopg_pool import AsyncConnectionPool
 

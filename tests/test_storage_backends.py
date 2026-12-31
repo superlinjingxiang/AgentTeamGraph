@@ -160,8 +160,11 @@ async def test_postgres_checkpointer_provider_configures_pool_and_serde(
     import langgraph.checkpoint.postgres.aio as pg_aio
     import psycopg_pool
 
+    import agentteamgraph.storage.checkpointer as cp_mod
+
     monkeypatch.setattr(psycopg_pool, "AsyncConnectionPool", _FakePool)
     monkeypatch.setattr(pg_aio, "AsyncPostgresSaver", _FakeSaver)
+    monkeypatch.setattr(cp_mod, "ensure_postgres_compatible_event_loop", lambda: None)
 
     provider = PostgresCheckpointerProvider(
         "postgresql+psycopg://atg:pass@localhost:5432/atg",
@@ -186,19 +189,110 @@ async def test_postgres_checkpointer_provider_configures_pool_and_serde(
     assert captured["saver_conn"].closed is True
 
 
-@pytest.mark.asyncio
-async def test_optional_live_postgres_integration() -> None:
+def test_optional_live_postgres_integration(tmp_path: Path) -> None:
     live_dsn = os.environ.get("ATG_TEST_POSTGRES_URL", "").strip()
     if not live_dsn:
         pytest.skip("Set ATG_TEST_POSTGRES_URL to run live PostgreSQL integration test.")
 
-    store = AppStore(live_dsn)
-    try:
-        await store.initialize()
-        assert await store.health_check() is True
-        mission = MissionSpec(title="PG Test", raw_prompt="PG Test", objective="Verify PG")
-        await store.save_mission(mission, thread_id="pg_thread_1")
-        loaded = await store.get_mission(mission.mission_id)
-        assert loaded is not None and loaded.title == "PG Test"
-    finally:
-        await store.close()
+    import asyncio
+    import sys
+
+    from agentteamgraph.core.schemas import (
+        AdapterType,
+        AgentStatus,
+        RiskLevel,
+    )
+    from agentteamgraph.graph.runtime import AgentTeamRuntime
+
+    async def _run() -> None:
+        store = AppStore(live_dsn)
+        try:
+            await store.initialize()
+            await store.initialize()  # idempotent
+            assert await store.health_check() is True
+
+            mission = MissionSpec(title="PG Test", raw_prompt="PG Test", objective="Verify PG")
+            await store.save_mission(mission, thread_id="pg_thread_1")
+            loaded = await store.get_mission(mission.mission_id)
+            assert loaded is not None and loaded.title == "PG Test"
+
+            await store.record_approval(
+                "pg_thread_1",
+                ApprovalDecision(
+                    work_order_id="wo_pg",
+                    action=ApprovalAction.APPROVE,
+                    reviewer_note="OK",
+                ),
+                actor_id="pg_tester",
+                channel="api",
+            )
+            logs = await store.list_approval_logs(thread_id="pg_thread_1")
+            assert any(log["actor_id"] == "pg_tester" for log in logs)
+        finally:
+            await store.close()
+
+        # Full AgentTeamRuntime LangGraph HITL interrupt/resume on real AsyncPostgresSaver
+        ws_dir = tmp_path / "repo"
+        ws_dir.mkdir(exist_ok=True)
+        (ws_dir / "README.md").write_text("# PG Integration Repo\n", encoding="utf-8")
+
+        settings = RuntimeSettings(
+            atg_mode="demo",
+            atg_data_dir=str(tmp_path / ".local"),
+            atg_database_url=live_dsn,
+            atg_db_pool_min_size=1,
+            atg_db_pool_max_size=4,
+        )
+        async with AgentTeamRuntime(settings=settings, demo=False, root_dir=tmp_path) as rt:
+            assert rt.app_store.dialect == SqlDialect.POSTGRES
+            assert rt.checkpointer_provider.backend_name == "postgres"
+            init_res = await rt.init_mission(
+                prompt="Audit repo and propose write agent",
+                workspace_paths=[str(ws_dir)],
+                max_rounds=2,
+            )
+            mid = init_res["mission_id"]
+            root_id = init_res["root_agent"]["agent_id"]
+            spawned, requires_hitl = await rt.agent_manager.spawn_agent(
+                mission_id=mid,
+                parent_id=root_id,
+                name="pg_writer",
+                role="Writer",
+                system_prompt="Write plan",
+                allowed_adapters=[AdapterType.EXECPLAN_EXPORT, AdapterType.GITHUB_ISSUE],
+                risk_ceiling=RiskLevel.WRITE_LOW,
+            )
+            assert requires_hitl is True
+            assert spawned.status == AgentStatus.PROPOSED
+
+            run_res = await rt.start_mission_run(mission_id=mid, dry_run=True)
+            assert run_res["status"] == "interrupted"
+            tid = run_res["thread_id"]
+            pending = await rt.get_pending_mission_approval(tid)
+            assert pending is not None
+
+            resumed = await rt.resume_mission_run(thread_id=tid, decisions="approve_all")
+            assert resumed["status"] == "completed"
+
+    if sys.platform == "win32":
+        asyncio.run(_run(), loop_factory=asyncio.SelectorEventLoop)
+    else:
+        asyncio.run(_run())
+
+
+@pytest.mark.asyncio
+async def test_postgres_driver_fails_fast_on_proactor_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import sys
+
+    from agentteamgraph.storage.drivers import ensure_postgres_compatible_event_loop
+
+    if sys.platform != "win32":
+        pytest.skip("Windows ProactorEventLoop guard test.")
+
+    loop = asyncio.get_running_loop()
+    if isinstance(loop, getattr(asyncio, "ProactorEventLoop", ())):
+        with pytest.raises(RuntimeError, match="ProactorEventLoop"):
+            ensure_postgres_compatible_event_loop()

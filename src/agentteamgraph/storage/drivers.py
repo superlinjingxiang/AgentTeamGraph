@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -29,6 +30,22 @@ def is_postgres_driver_installed() -> bool:
         importlib.util.find_spec("psycopg") is not None
         and importlib.util.find_spec("psycopg_pool") is not None
     )
+
+
+def ensure_postgres_compatible_event_loop() -> None:
+    """Fail fast on Windows ProactorEventLoop instead of hanging for 30s inside psycopg_pool."""
+    if sys.platform != "win32":
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    if isinstance(loop, getattr(asyncio, "ProactorEventLoop", ())):
+        raise RuntimeError(
+            "PostgreSQL async driver (`psycopg`) cannot run on Windows `ProactorEventLoop`. "
+            "Use `SelectorEventLoop` (e.g. `asyncio.run(..., loop_factory=asyncio.SelectorEventLoop)` "
+            "or run inside Linux/Docker)."
+        )
 
 
 def translate_qmark_to_pyformat(sql: str) -> str:
@@ -235,6 +252,7 @@ class PostgresSqlDriver(BaseSqlDriver):
                     "PostgreSQL storage requires optional extra `[postgres]`. "
                     "Install with `uv sync --extra postgres`."
                 )
+            ensure_postgres_compatible_event_loop()
             from psycopg.rows import dict_row
             from psycopg_pool import AsyncConnectionPool
 
@@ -326,6 +344,7 @@ __all__ = [
     "PostgresSqlDriver",
     "SqlDialect",
     "SqliteSqlDriver",
+    "ensure_postgres_compatible_event_loop",
     "is_postgres_driver_installed",
     "translate_qmark_to_pyformat",
 ]
