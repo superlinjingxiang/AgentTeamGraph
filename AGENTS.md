@@ -4,16 +4,17 @@ This repository is an open-source **LangGraph** hierarchical multi-agent executi
 
 ## Key Paths
 
-- `src/agentteamgraph/core/`: Pydantic domain schemas, runtime config (`ATG_*` env vars), tiered `ModelRouter`, `PolicyEngine`, `prompt_compiler`.
+- `src/agentteamgraph/config/`: Isolated 3-tier configuration — Layer-1 `RuntimeSettings` (`StorageSettings` / `LlmSettings` / `AuthSettings` / `ExecutionSettings`), Layer-2 `IntegrationRegistry` (`.local/integrations.yaml`), and `SecretResolver` (`env:` / `file:` + output redaction).
+- `src/agentteamgraph/core/`: Pydantic domain schemas, `PolicyEngine`, `GuardrailRegistry`, pluggable `auth.py` (RBAC), tiered `ModelRouter`, and `prompt_compiler`.
 - `src/agentteamgraph/agents/`: Dynamic sub-agent lifecycle manager (`AgentManagerService`), `PromptSubAgentRunner`, `DeepAgentTeamLeadRunner` (`deep_runner.py`), declarative `preset_loader`.
-- `src/agentteamgraph/storage/app_store.py`: App-level SQLite domain store (never read UI chat/history from LangGraph checkpoint blobs).
-- `src/agentteamgraph/scanners/`: `LocalWorkspaceScanner`, GitHub API / `gh` CLI scanner, and `TASKS.md` spec parser.
+- `src/agentteamgraph/storage/`: Dual-engine persistence — `BaseSqlDriver` (`SqliteSqlDriver` / `PostgresSqlDriver`), idempotent `migrations.py`, domain repositories (`MissionRepository` / `ExecutionRepository` / `LegacyPortfolioRepository`), `AppStore` facade, and `BaseCheckpointerProvider` (`SqliteCheckpointerProvider` / `PostgresCheckpointerProvider`).
+- `src/agentteamgraph/scanners/`: `LocalWorkspaceScanner`, extensible `WorkspaceScanProfile` registry (Unity / Unreal / .NET / Default), GitHub API / `gh` CLI scanner, and `TASKS.md` spec parser.
 - `src/agentteamgraph/presets/`: Declarative presets (`deep_engineering_team`, `software_delivery`, `research_team`, `solo_founder`).
 - `src/agentteamgraph/packs/`: Pluggable LangGraph Track Pack subgraphs (`content_media`, `quant_research`, `opportunity_discovery`) re-exported from `presets/solo_founder`.
-- `src/agentteamgraph/adapters/`: Layer-2 worker dispatch adapters (`execplan_export`, `github_issue`, `cli_agent`, `local_tool`, `mcp_bridge`).
+- `src/agentteamgraph/adapters/`: Layered Layer-2 worker adapter hierarchy (`BaseWorkerAdapter` -> `BaseHttpIntegrationAdapter` / `BaseSubprocessAdapter` / `BaseProtocolBridgeAdapter` / `BaseArtifactAdapter`), concrete adapters (`execplan_export`, `github_issue`, `gitlab`, `jenkins`, `feishu`, `cli_agent`, `local_tool`, multi-transport `mcp_bridge`), and `InboundApprovalGateway`.
 - `src/agentteamgraph/graph/`: Autonomous mission control-plane `StateGraph` (`orchestrator_graph.py`), solo-founder `ceo_graph.py` with `Send()` fan-out + `interrupt()` HITL, and `AgentTeamRuntime` (`runtime.py`).
 - `src/agentteamgraph/mcp_server/server.py`: Zero-API-key FastMCP server (`atg mcp`) exposing 9 `atg_*` control-plane tools and 8 `atg_portfolio_*` solo-founder tools.
-- `src/agentteamgraph/cli/main.py` & `src/agentteamgraph/server/app.py`: Typer CLI (`atg`) and FastAPI backend.
+- `src/agentteamgraph/cli/main.py` & `src/agentteamgraph/server/app.py`: Typer CLI (`atg`) and FastAPI backend (with optional RBAC and inbound approval webhooks).
 - `web/`: Vite + React + TypeScript + Tailwind Command Center UI.
 
 ## Technical Planning & Reuse-First Policy

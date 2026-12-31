@@ -42,6 +42,7 @@ openai = ["langchain-openai>=0.3.0"]
 anthropic = ["langchain-anthropic>=0.3.0"]
 google = ["langchain-google-genai>=2.0.0"]
 mcp = ["langchain-mcp-adapters>=0.1.0", "mcp>=1.0.0"]
+postgres = ["langgraph-checkpoint-postgres>=2.0.0", "psycopg[binary,pool]>=3.2.0"]
 studio = ["langgraph-cli[inmem]>=0.1.70"]
 deepagents = ["deepagents[quickjs]>=0.6.8"]
 all-models = [

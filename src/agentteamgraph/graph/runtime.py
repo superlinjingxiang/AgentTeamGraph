@@ -1,4 +1,4 @@
-"""High-level async runtime facade uniting LangGraph AsyncSqliteSaver checkpointer and AppStore."""
+"""High-level async runtime facade uniting dual-engine CheckpointerProvider (SQLite/PostgreSQL) and AppStore."""
 
 from __future__ import annotations
 
@@ -7,114 +7,54 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import aiosqlite
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 
 from agentteamgraph.agents.deep_runner import DeepAgentTeamLeadRunner
 from agentteamgraph.agents.manager import AgentManagerService
 from agentteamgraph.agents.prompt_runner import PromptSubAgentRunner
+from agentteamgraph.config.integrations import IntegrationRegistry, load_integration_registry
 from agentteamgraph.core.config import RuntimeSettings, load_portfolio_config
 from agentteamgraph.core.llm import ModelRouter
 from agentteamgraph.core.policy import PolicyEngine, PolicyViolation
 from agentteamgraph.core.schemas import (
-    AdaptersConfig,
-    AdapterType,
     AgentAssignment,
-    AgentFeedback,
     AgentSpec,
     AgentStatus,
-    ApprovalAction,
     ApprovalDecision,
-    CliAgentConfig,
-    CommitSummary,
-    DispatchResult,
     EvaluationVerdict,
-    ExecutionBudget,
     ExecutionMode,
     ExecutivePlan,
-    GitHubConfig,
-    LifecycleStage,
-    LocalToolConfig,
-    McpServerConfig,
     MissionSpec,
     PendingApprovalPayload,
-    PortfolioConfig,
-    RepoRef,
     RepoTelemetry,
-    RevenueEntry,
-    RevenueGoal,
-    RiskLevel,
-    SubAgentProfile,
-    TaskBacklogSummary,
-    TrackConfig,
-    TrackDiagnosis,
-    WorkOrder,
-    WorkOrderStatus,
-    WorkspaceAccessMode,
-    WorkspaceMount,
     new_id,
 )
 from agentteamgraph.graph.ceo_graph import build_ceo_graph
 from agentteamgraph.graph.orchestrator_graph import build_mission_graph
 from agentteamgraph.scanners.github_scanner import PortfolioScanner
 from agentteamgraph.scanners.local_scanner import LocalWorkspaceScanner
-from agentteamgraph.storage.app_store import AppStore
+from agentteamgraph.storage.app_store import create_app_store
+from agentteamgraph.storage.checkpointer import (
+    ALLOWED_MSGPACK_MODULES,
+    BaseCheckpointerProvider,
+    SqliteCheckpointerProvider,
+    create_checkpointer_provider,
+)
 
-_ALLOWED_MSGPACK_MODULES = [
-    ("agentteamgraph.core.schemas", cls.__name__)
-    for cls in (
-        LifecycleStage,
-        RiskLevel,
-        AdapterType,
-        WorkOrderStatus,
-        ApprovalAction,
-        RevenueGoal,
-        RepoRef,
-        LocalToolConfig,
-        CliAgentConfig,
-        McpServerConfig,
-        AdaptersConfig,
-        GitHubConfig,
-        TrackConfig,
-        PortfolioConfig,
-        TaskBacklogSummary,
-        CommitSummary,
-        RepoTelemetry,
-        TrackDiagnosis,
-        WorkOrder,
-        ApprovalDecision,
-        DispatchResult,
-        RevenueEntry,
-        ExecutivePlan,
-        PendingApprovalPayload,
-        AgentStatus,
-        ExecutionMode,
-        WorkspaceAccessMode,
-        WorkspaceMount,
-        ExecutionBudget,
-        SubAgentProfile,
-        AgentSpec,
-        AgentAssignment,
-        AgentFeedback,
-        MissionSpec,
-        EvaluationVerdict,
-    )
-]
+# Backward-compatible export for tests verifying allowlisted msgpack types
+_ALLOWED_MSGPACK_MODULES = ALLOWED_MSGPACK_MODULES
 
 
 @asynccontextmanager
-async def open_checkpointer(db_path: Path) -> AsyncIterator[AsyncSqliteSaver]:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    serde = JsonPlusSerializer(allowed_msgpack_modules=_ALLOWED_MSGPACK_MODULES)
-    async with aiosqlite.connect(str(db_path)) as conn:
-        saver = AsyncSqliteSaver(conn, serde=serde)
+async def open_checkpointer(db_path: Path) -> AsyncIterator[Any]:
+    """Backward-compatible helper opening a local SQLite checkpointer directly by path."""
+    provider = SqliteCheckpointerProvider(db_path)
+    async with provider.open() as saver:
         yield saver
 
 
 class AgentTeamRuntime:
-    """Orchestrates AgentTeamGraph runs with clean separation between Checkpointer DB and AppStore DB."""
+    """Orchestrates AgentTeamGraph runs across pluggable SQLite/PostgreSQL storage & checkpointers."""
 
     def __init__(
         self,
@@ -123,6 +63,8 @@ class AgentTeamRuntime:
         portfolio_path: str | Path | None = None,
         demo: bool = False,
         root_dir: Path | None = None,
+        integrations: IntegrationRegistry | None = None,
+        checkpointer_provider: BaseCheckpointerProvider | None = None,
     ) -> None:
         self.settings = settings or RuntimeSettings()
         self.demo = demo
@@ -133,8 +75,22 @@ class AgentTeamRuntime:
             demo=demo,
             root=root_dir,
         )
-        self.app_store = AppStore(self.settings.app_db_path(root=root_dir, demo=demo))
+        self.integrations = (
+            integrations
+            if integrations is not None
+            else load_integration_registry(
+                None if demo else self.settings.integrations_path(root=root_dir),
+                legacy_adapters=self.portfolio.adapters,
+                legacy_github=self.portfolio.github,
+            )
+        )
+        self.app_store = create_app_store(self.settings, demo=demo, root_dir=root_dir)
         self.checkpoint_db = self.settings.checkpoint_db_path(root=root_dir, demo=demo)
+        self.checkpointer_provider = (
+            checkpointer_provider
+            if checkpointer_provider is not None
+            else create_checkpointer_provider(self.settings, demo=demo, root_dir=root_dir)
+        )
         self.artifacts_dir = self.settings.artifacts_dir(root=root_dir)
         self.router = ModelRouter(settings=self.settings, force_demo=demo)
         self.policy_engine = PolicyEngine()
@@ -148,6 +104,18 @@ class AgentTeamRuntime:
 
     async def initialize(self) -> None:
         await self.app_store.initialize()
+
+    async def aclose(self) -> None:
+        """Gracefully close DB & checkpointer connection pools (essential for PostgreSQL)."""
+        await self.checkpointer_provider.close()
+        await self.app_store.close()
+
+    async def __aenter__(self) -> AgentTeamRuntime:
+        await self.initialize()
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
 
     async def scan(self) -> list[RepoTelemetry]:
         await self.initialize()
@@ -172,7 +140,7 @@ class AgentTeamRuntime:
         revenue_by_track = await self.app_store.get_monthly_revenue_by_track()
         effective_dry_run = self.demo if dry_run is None else dry_run
 
-        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+        async with self.checkpointer_provider.open() as checkpointer:
             graph = build_ceo_graph(
                 settings=self.settings,
                 checkpointer=checkpointer,
@@ -245,7 +213,7 @@ class AgentTeamRuntime:
 
     async def get_pending_approval(self, thread_id: str) -> PendingApprovalPayload | None:
         await self.initialize()
-        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+        async with self.checkpointer_provider.open() as checkpointer:
             graph = build_ceo_graph(
                 settings=self.settings,
                 checkpointer=checkpointer,
@@ -260,6 +228,8 @@ class AgentTeamRuntime:
         *,
         thread_id: str,
         decisions: list[ApprovalDecision] | str,
+        actor_id: str = "",
+        approval_channel: str = "api",
     ) -> dict[str, Any]:
         """Resume a paused LangGraph thread via Command(resume=...) after HITL review."""
         await self.initialize()
@@ -271,9 +241,14 @@ class AgentTeamRuntime:
 
         if isinstance(decisions, list):
             for dec in decisions:
-                await self.app_store.record_approval(thread_id, dec)
+                await self.app_store.record_approval(
+                    thread_id,
+                    dec,
+                    actor_id=actor_id,
+                    channel=approval_channel,
+                )
 
-        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+        async with self.checkpointer_provider.open() as checkpointer:
             graph = build_ceo_graph(
                 settings=self.settings,
                 checkpointer=checkpointer,
@@ -509,7 +484,7 @@ class AgentTeamRuntime:
 
     async def get_pending_mission_approval(self, thread_id: str) -> dict[str, Any] | None:
         await self.initialize()
-        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+        async with self.checkpointer_provider.open() as checkpointer:
             graph = build_mission_graph(
                 settings=self.settings,
                 checkpointer=checkpointer,
@@ -518,6 +493,7 @@ class AgentTeamRuntime:
                 runner=self.prompt_runner,
                 deep_runner=self.deep_runner,
                 policy=self.policy_engine,
+                integrations=self.integrations,
             )
             snapshot = await graph.aget_state({"configurable": {"thread_id": thread_id}})
         return self._extract_mission_interrupt(snapshot)
@@ -556,7 +532,7 @@ class AgentTeamRuntime:
 
         await self.app_store.save_mission(mission, thread_id=tid, status="running")
 
-        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+        async with self.checkpointer_provider.open() as checkpointer:
             graph = build_mission_graph(
                 settings=self.settings,
                 checkpointer=checkpointer,
@@ -565,6 +541,7 @@ class AgentTeamRuntime:
                 runner=self.prompt_runner,
                 deep_runner=self.deep_runner,
                 policy=self.policy_engine,
+                integrations=self.integrations,
             )
             config = {"configurable": {"thread_id": tid}}
             initial_state: dict[str, Any] = {
@@ -594,6 +571,8 @@ class AgentTeamRuntime:
         *,
         thread_id: str,
         decisions: list[ApprovalDecision] | dict[str, Any] | str,
+        actor_id: str = "",
+        approval_channel: str = "api",
     ) -> dict[str, Any]:
         """Resume a paused v0.2 mission HITL interrupt via Command(resume=...)."""
         await self.initialize()
@@ -605,9 +584,30 @@ class AgentTeamRuntime:
 
         if isinstance(decisions, list):
             for dec in decisions:
-                await self.app_store.record_approval(thread_id, dec)
+                await self.app_store.record_approval(
+                    thread_id,
+                    dec,
+                    actor_id=actor_id,
+                    channel=approval_channel,
+                )
+        elif isinstance(decisions, dict):
+            for item in [
+                *(decisions.get("decisions") or []),
+                *(decisions.get("spawn_decisions") or []),
+            ]:
+                dec_obj = (
+                    item
+                    if isinstance(item, ApprovalDecision)
+                    else ApprovalDecision.model_validate(item)
+                )
+                await self.app_store.record_approval(
+                    thread_id,
+                    dec_obj,
+                    actor_id=actor_id,
+                    channel=approval_channel,
+                )
 
-        async with open_checkpointer(self.checkpoint_db) as checkpointer:
+        async with self.checkpointer_provider.open() as checkpointer:
             graph = build_mission_graph(
                 settings=self.settings,
                 checkpointer=checkpointer,
@@ -616,6 +616,7 @@ class AgentTeamRuntime:
                 runner=self.prompt_runner,
                 deep_runner=self.deep_runner,
                 policy=self.policy_engine,
+                integrations=self.integrations,
             )
             config = {"configurable": {"thread_id": thread_id}}
             result = await graph.ainvoke(Command(resume=resume_payload), config=config)

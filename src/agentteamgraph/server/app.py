@@ -8,13 +8,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from agentteamgraph.adapters.approval_gateway import (
+    InboundApprovalError,
+    InboundApprovalGateway,
+)
 from agentteamgraph.agents.preset_loader import list_presets
+from agentteamgraph.config.integrations import IntegrationRegistry
+from agentteamgraph.core.auth import ActorContext, AuthError, Role, build_auth_provider
 from agentteamgraph.core.config import RuntimeSettings, find_project_root
 from agentteamgraph.core.policy import PolicyViolation
 from agentteamgraph.core.schemas import (
@@ -88,6 +94,7 @@ class AgentSpawnRequest(BaseModel):
     allowed_adapters: list[AdapterType] | None = None
     allowed_local_tools: list[str] | None = None
     allowed_mcp_servers: list[str] | None = None
+    allowed_integration_profiles: list[str] | None = None
     risk_ceiling: RiskLevel = RiskLevel.READ_ONLY
     timeout_seconds: int = Field(default=180, ge=10, le=1800)
 
@@ -103,23 +110,41 @@ def create_app(
     demo: bool = False,
     root_dir: Path | None = None,
     settings: RuntimeSettings | None = None,
+    integrations: IntegrationRegistry | None = None,
 ) -> FastAPI:
     runtime = AgentTeamRuntime(
         settings=settings,
         portfolio_path=portfolio_path,
         demo=demo,
         root_dir=root_dir,
+        integrations=integrations,
     )
     pack_registry = PackRegistry()
+    auth_provider = build_auth_provider(runtime.settings.auth)
+    approval_gateway = InboundApprovalGateway(integrations=runtime.integrations)
+
+    def _require_roles(*roles: Role) -> Any:
+        async def _dep(request: Request) -> ActorContext:
+            try:
+                actor = auth_provider.authenticate(request.headers)
+                auth_provider.authorize(actor, required_roles=roles)
+                return actor
+            except AuthError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+        return Depends(_dep)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await runtime.initialize()
-        yield
+        try:
+            yield
+        finally:
+            await runtime.aclose()
 
     api = FastAPI(
         title="AgentTeamGraph API",
-        version="0.2.0",
+        version="0.4.0",
         description="LangGraph Hierarchical Multi-Agent Executive Control Plane API.",
         lifespan=lifespan,
     )
@@ -139,13 +164,27 @@ def create_app(
 
     @api.get("/api/health")
     async def health() -> dict[str, Any]:
+        db_ok = await runtime.app_store.health_check()
         return {
-            "status": "ok",
+            "status": "ok" if db_ok else "degraded",
             "demo_mode": runtime.demo,
             "llm_mode": "demo" if runtime.router.is_demo else "live",
+            "storage_backend": runtime.app_store.dialect.value,
+            "checkpointer_backend": runtime.checkpointer_provider.backend_name,
+            "db_healthy": db_ok,
+            "auth_mode": runtime.settings.auth.mode,
+            "integrations_count": len(runtime.integrations.list_profiles()),
             "portfolio_file": runtime.resolved_portfolio_path.name,
             "tracks_count": len(runtime.portfolio.tracks),
         }
+
+    @api.get("/api/integrations")
+    async def list_integrations(
+        kind: str | None = None,
+        _actor: ActorContext = _require_roles(Role.VIEWER, Role.OPERATOR, Role.APPROVER),
+    ) -> dict[str, Any]:
+        profiles = runtime.integrations.list_safe_summaries(kind=kind)
+        return {"count": len(profiles), "profiles": profiles}
 
     @api.get("/api/overview")
     async def overview() -> dict[str, Any]:
@@ -241,11 +280,20 @@ def create_app(
         raise HTTPException(status_code=404, detail="No pending approval for this thread.")
 
     @api.post("/api/approvals/{thread_id}/resume")
-    async def resume_approval(thread_id: str, req: ResumeApprovalRequest) -> dict[str, Any]:
+    async def resume_approval(
+        thread_id: str,
+        req: ResumeApprovalRequest,
+        actor: ActorContext = _require_roles(Role.APPROVER),
+    ) -> dict[str, Any]:
         pending = await runtime.get_pending_approval(thread_id)
         if pending is not None:
             if req.mode in ("approve_all", "reject_all"):
-                return await runtime.resume_plan_run(thread_id=thread_id, decisions=req.mode)
+                return await runtime.resume_plan_run(
+                    thread_id=thread_id,
+                    decisions=req.mode,
+                    actor_id=actor.actor_id,
+                    approval_channel="api",
+                )
             if req.mode is not None:
                 raise HTTPException(
                     status_code=400, detail="mode must be 'approve_all' or 'reject_all'."
@@ -260,7 +308,12 @@ def create_app(
                 for item in req.decisions
             ]
             try:
-                return await runtime.resume_plan_run(thread_id=thread_id, decisions=decisions)
+                return await runtime.resume_plan_run(
+                    thread_id=thread_id,
+                    decisions=decisions,
+                    actor_id=actor.actor_id,
+                    approval_channel="api",
+                )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -306,11 +359,42 @@ def create_app(
             return await runtime.resume_mission_run(
                 thread_id=thread_id,
                 decisions=mission_decisions,
+                actor_id=actor.actor_id,
+                approval_channel="api",
             )
         except PolicyViolation as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/webhooks/{channel}/approval")
+    async def inbound_approval_webhook(
+        channel: str,
+        request: Request,
+        profile_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Webhook body must be a JSON object.")
+        try:
+            return await approval_gateway.handle_webhook(
+                channel_name=channel,
+                payload=payload,
+                headers=request.headers,
+                runtime=runtime,
+                profile_id=profile_id,
+            )
+        except InboundApprovalError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        except PolicyViolation as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @api.post("/api/webhooks/feishu/card-action")
+    async def feishu_card_action_webhook(
+        request: Request,
+        profile_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await inbound_approval_webhook("feishu", request, profile_id=profile_id)
 
     @api.get("/api/work-orders")
     async def list_work_orders(status: WorkOrderStatus | None = None) -> dict[str, Any]:
@@ -367,7 +451,10 @@ def create_app(
         }
 
     @api.post("/api/missions")
-    async def create_mission(req: MissionCreateRequest) -> dict[str, Any]:
+    async def create_mission(
+        req: MissionCreateRequest,
+        _actor: ActorContext = _require_roles(Role.OPERATOR),
+    ) -> dict[str, Any]:
         if not req.prompt.strip():
             raise HTTPException(status_code=400, detail="Mission prompt cannot be empty.")
         try:
@@ -387,6 +474,7 @@ def create_app(
     async def run_mission(
         mission_id: str,
         req: MissionRunRequest | None = None,
+        _actor: ActorContext = _require_roles(Role.OPERATOR),
     ) -> dict[str, Any]:
         body = req or MissionRunRequest()
         try:
@@ -447,7 +535,10 @@ def create_app(
         }
 
     @api.post("/api/agents")
-    async def spawn_agent(req: AgentSpawnRequest) -> dict[str, Any]:
+    async def spawn_agent(
+        req: AgentSpawnRequest,
+        _actor: ActorContext = _require_roles(Role.OPERATOR),
+    ) -> dict[str, Any]:
         try:
             spec, requires_hitl = await runtime.agent_manager.spawn_agent(
                 mission_id=req.mission_id,
@@ -460,6 +551,7 @@ def create_app(
                 allowed_adapters=req.allowed_adapters,
                 allowed_local_tools=req.allowed_local_tools,
                 allowed_mcp_servers=req.allowed_mcp_servers,
+                allowed_integration_profiles=req.allowed_integration_profiles,
                 risk_ceiling=req.risk_ceiling,
                 mission=req.mission,
                 timeout_seconds=req.timeout_seconds,
@@ -482,6 +574,7 @@ def create_app(
     async def terminate_agent(
         agent_id: str,
         req: AgentTerminateRequest | None = None,
+        _actor: ActorContext = _require_roles(Role.OPERATOR),
     ) -> dict[str, Any]:
         body = req or AgentTerminateRequest()
         try:
