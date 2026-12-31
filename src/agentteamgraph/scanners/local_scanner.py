@@ -15,42 +15,15 @@ from pathlib import Path, PurePosixPath
 from typing import Protocol, runtime_checkable
 
 from agentteamgraph.core.schemas import CommitSummary, RepoTelemetry, TaskBacklogSummary
+from agentteamgraph.scanners.profiles import (
+    DEFAULT_SCAN_PROFILE,
+    WorkspaceScanProfileRegistry,
+)
 from agentteamgraph.scanners.spec_parser import detect_repo_signals, parse_tasks_markdown
 
-DEFAULT_DENIED_GLOBS: tuple[str, ...] = (
-    ".env",
-    ".env*",
-    "**/.env*",
-    ".local",
-    ".local/**",
-    "**/.local/**",
-    ".git",
-    ".git/**",
-    "**/.git/**",
-    "node_modules",
-    "node_modules/**",
-    "**/node_modules/**",
-    ".venv",
-    ".venv/**",
-    "**/.venv/**",
-    "__pycache__",
-    "__pycache__/**",
-    "**/__pycache__/**",
-    "*.pem",
-    "**/*.pem",
-    "*.key",
-    "**/*.key",
-)
+DEFAULT_DENIED_GLOBS: tuple[str, ...] = DEFAULT_SCAN_PROFILE.denied_globs
 
-DEFAULT_DENIED_DIR_NAMES: frozenset[str] = frozenset(
-    {
-        ".git",
-        ".local",
-        "node_modules",
-        ".venv",
-        "__pycache__",
-    }
-)
+DEFAULT_DENIED_DIR_NAMES: frozenset[str] = DEFAULT_SCAN_PROFILE.denied_dir_names
 
 README_CANDIDATE_FILES: tuple[str, ...] = (
     "README.md",
@@ -64,14 +37,12 @@ PLAN_CANDIDATE_FILES: tuple[str, ...] = (
     "AGENTS.md",
     "SEO_STRATEGY.md",
     "PRE_DEPLOY_CHECKLIST.md",
-    "项目执行顺序.md",
 )
 
 TASK_CANDIDATE_FILES: tuple[str, ...] = (
     "TASKS.md",
     "TODO.md",
     "PRE_DEPLOY_CHECKLIST.md",
-    "项目执行顺序.md",
 )
 
 _EXTENSION_TO_LANGUAGE: dict[str, str] = {
@@ -271,6 +242,7 @@ class LocalWorkspaceScanner:
         max_walk_files: int = 500,
         max_walk_depth: int = 5,
         git_timeout_seconds: float = 10.0,
+        profile_registry: WorkspaceScanProfileRegistry | None = None,
     ) -> None:
         self._denied_globs: tuple[str, ...] = tuple(
             dict.fromkeys((*DEFAULT_DENIED_GLOBS, *(denied_globs or ())))
@@ -278,6 +250,7 @@ class LocalWorkspaceScanner:
         self.max_walk_files = max(1, max_walk_files)
         self.max_walk_depth = max(1, max_walk_depth)
         self.git_timeout_seconds = max(1.0, git_timeout_seconds)
+        self.profile_registry = profile_registry or WorkspaceScanProfileRegistry()
 
     @property
     def denied_globs(self) -> tuple[str, ...]:
@@ -287,14 +260,20 @@ class LocalWorkspaceScanner:
         self,
         rel_path: str | Path,
         extra_denied_globs: Sequence[str] | None = None,
+        extra_denied_dir_names: frozenset[str] | None = None,
     ) -> bool:
         """Return True if a workspace-relative path matches any denied directory or glob."""
         rel_posix = _strip_leading_rel_prefix(Path(rel_path).as_posix())
         if not rel_posix or rel_posix == ".":
             return False
 
+        denied_dirs = (
+            DEFAULT_DENIED_DIR_NAMES | {d.lower() for d in extra_denied_dir_names}
+            if extra_denied_dir_names
+            else DEFAULT_DENIED_DIR_NAMES
+        )
         parts_lower = [part.lower() for part in rel_posix.split("/") if part]
-        if any(part in DEFAULT_DENIED_DIR_NAMES for part in parts_lower):
+        if any(part in denied_dirs for part in parts_lower):
             return True
 
         patterns = (
@@ -400,11 +379,16 @@ class LocalWorkspaceScanner:
         rel_path: Path,
         *,
         extra_denied_globs: Sequence[str] | None = None,
+        extra_denied_dir_names: frozenset[str] | None = None,
     ) -> Path | None:
         """Resolve a relative entry safely, rejecting traversal, outside symlinks, and denied targets."""
         if rel_path.is_absolute() or ".." in rel_path.parts:
             return None
-        if self.is_path_denied(rel_path, extra_denied_globs=extra_denied_globs):
+        if self.is_path_denied(
+            rel_path,
+            extra_denied_globs=extra_denied_globs,
+            extra_denied_dir_names=extra_denied_dir_names,
+        ):
             return None
 
         candidate = root_resolved / rel_path
@@ -428,14 +412,22 @@ class LocalWorkspaceScanner:
                     if not link_resolved.is_relative_to(root_resolved):
                         return None
                     link_rel = link_resolved.relative_to(root_resolved)
-                    if self.is_path_denied(link_rel, extra_denied_globs=extra_denied_globs):
+                    if self.is_path_denied(
+                        link_rel,
+                        extra_denied_globs=extra_denied_globs,
+                        extra_denied_dir_names=extra_denied_dir_names,
+                    ):
                         return None
 
             resolved = candidate.resolve(strict=False)
             if not resolved.is_relative_to(root_resolved):
                 return None
             resolved_rel = resolved.relative_to(root_resolved)
-            if self.is_path_denied(resolved_rel, extra_denied_globs=extra_denied_globs):
+            if self.is_path_denied(
+                resolved_rel,
+                extra_denied_globs=extra_denied_globs,
+                extra_denied_dir_names=extra_denied_dir_names,
+            ):
                 return None
             return resolved
         except (OSError, RuntimeError):
@@ -447,11 +439,15 @@ class LocalWorkspaceScanner:
         filename: str,
         *,
         extra_denied_globs: Sequence[str] | None = None,
+        extra_denied_dir_names: frozenset[str] | None = None,
         max_chars: int = 8000,
     ) -> str:
         rel_path = Path(filename)
         resolved = self._resolve_safe_entry(
-            root_resolved, rel_path, extra_denied_globs=extra_denied_globs
+            root_resolved,
+            rel_path,
+            extra_denied_globs=extra_denied_globs,
+            extra_denied_dir_names=extra_denied_dir_names,
         )
         if resolved is None:
             return ""
@@ -468,6 +464,7 @@ class LocalWorkspaceScanner:
         *,
         allowed_globs: Sequence[str] | None = None,
         extra_denied_globs: Sequence[str] | None = None,
+        extra_denied_dir_names: frozenset[str] | None = None,
     ) -> tuple[Counter[str], bool, bool]:
         """Bounded walk counting source extensions and detecting nested tests/markdown."""
         lang_counts: Counter[str] = Counter()
@@ -491,7 +488,10 @@ class LocalWorkspaceScanner:
                     continue
                 if (
                     self._resolve_safe_entry(
-                        root_resolved, child_rel, extra_denied_globs=extra_denied_globs
+                        root_resolved,
+                        child_rel,
+                        extra_denied_globs=extra_denied_globs,
+                        extra_denied_dir_names=extra_denied_dir_names,
                     )
                     is None
                 ):
@@ -511,7 +511,10 @@ class LocalWorkspaceScanner:
                     continue
                 if (
                     self._resolve_safe_entry(
-                        root_resolved, file_rel, extra_denied_globs=extra_denied_globs
+                        root_resolved,
+                        file_rel,
+                        extra_denied_globs=extra_denied_globs,
+                        extra_denied_dir_names=extra_denied_dir_names,
                     )
                     is None
                 ):
@@ -612,6 +615,38 @@ class LocalWorkspaceScanner:
             )
 
         root_resolved = raw_path.resolve(strict=False)
+        detected_profiles = self.profile_registry.detect_for_root(root_resolved)
+        profile_denied_dirs = frozenset(
+            d for prof in detected_profiles for d in prof.denied_dir_names
+        )
+        profile_denied_globs = tuple(
+            dict.fromkeys(
+                [
+                    *(g for prof in detected_profiles for g in prof.denied_globs),
+                    *(denied_globs or ()),
+                ]
+            )
+        )
+        extra_plan_files = tuple(
+            dict.fromkeys(
+                (
+                    *PLAN_CANDIDATE_FILES,
+                    *(f for prof in detected_profiles for f in prof.extra_plan_files),
+                )
+            )
+        )
+        extra_task_files = tuple(
+            dict.fromkeys(
+                (
+                    *TASK_CANDIDATE_FILES,
+                    *(f for prof in detected_profiles for f in prof.extra_task_files),
+                )
+            )
+        )
+        extra_test_entries = _TEST_TOP_LEVEL_ENTRIES | frozenset(
+            e for prof in detected_profiles for e in prof.extra_test_entries
+        )
+
         top_level_files: list[str] = []
         top_lookup: dict[str, str] = {}
 
@@ -630,7 +665,10 @@ class LocalWorkspaceScanner:
         for entry in entries:
             rel_name = entry.name
             resolved_entry = self._resolve_safe_entry(
-                root_resolved, Path(rel_name), extra_denied_globs=denied_globs
+                root_resolved,
+                Path(rel_name),
+                extra_denied_globs=profile_denied_globs,
+                extra_denied_dir_names=profile_denied_dirs,
             )
             if resolved_entry is None:
                 continue
@@ -650,29 +688,38 @@ class LocalWorkspaceScanner:
             actual = top_lookup.get(candidate.lower())
             if actual:
                 readme_text = self._safe_read_text(
-                    root_resolved, actual, extra_denied_globs=denied_globs
+                    root_resolved,
+                    actual,
+                    extra_denied_globs=profile_denied_globs,
+                    extra_denied_dir_names=profile_denied_dirs,
                 )
                 if readme_text:
                     break
 
         # Read planning/spec document (PLANS.md, AGENTS.md, etc.)
         plan_text = ""
-        for candidate in PLAN_CANDIDATE_FILES:
+        for candidate in extra_plan_files:
             actual = top_lookup.get(candidate.lower())
             if actual:
                 plan_text = self._safe_read_text(
-                    root_resolved, actual, extra_denied_globs=denied_globs
+                    root_resolved,
+                    actual,
+                    extra_denied_globs=profile_denied_globs,
+                    extra_denied_dir_names=profile_denied_dirs,
                 )
                 if plan_text:
                     break
 
         # Parse task backlog via spec_parser.py
         backlog = TaskBacklogSummary()
-        for candidate in TASK_CANDIDATE_FILES:
+        for candidate in extra_task_files:
             actual = top_lookup.get(candidate.lower())
             if actual:
                 content = self._safe_read_text(
-                    root_resolved, actual, extra_denied_globs=denied_globs
+                    root_resolved,
+                    actual,
+                    extra_denied_globs=profile_denied_globs,
+                    extra_denied_dir_names=profile_denied_dirs,
                 )
                 if content:
                     parsed = parse_tasks_markdown(content, source_file=actual)
@@ -684,13 +731,14 @@ class LocalWorkspaceScanner:
         lang_counts, has_nested_tests, has_markdown = self._walk_workspace(
             root_resolved,
             allowed_globs=allowed_globs,
-            extra_denied_globs=denied_globs,
+            extra_denied_globs=profile_denied_globs,
+            extra_denied_dir_names=profile_denied_dirs,
         )
         primary_language = self._guess_primary_language(lang_counts, top_lower, has_markdown)
 
-        has_tests = bool(_TEST_TOP_LEVEL_ENTRIES & top_lower) or has_nested_tests
+        has_tests = bool(extra_test_entries & top_lower) or has_nested_tests
         has_ci, has_github_workflows = self._detect_ci(
-            root_resolved, top_lower, extra_denied_globs=denied_globs
+            root_resolved, top_lower, extra_denied_globs=profile_denied_globs
         )
 
         # Safe local git metadata (log -n 5 & current branch)
@@ -704,6 +752,9 @@ class LocalWorkspaceScanner:
             plan_text=plan_text,
             days_since_last_push=days_since_push,
         )
+        for prof in detected_profiles:
+            if prof.profile_id != "default":
+                signals.append(f"scan_profile:{prof.profile_id}")
         if has_tests and "has_automated_tests" not in signals:
             signals.append("has_automated_tests")
         if has_github_workflows and "has_github_workflows" not in signals:

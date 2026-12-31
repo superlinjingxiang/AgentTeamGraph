@@ -1,0 +1,84 @@
+# Example Layer-2 Integration Registry (copy to `.local/integrations.yaml` and customize).
+# All credentials MUST be SecretRefs (`env:VAR_NAME` or `file:/path/to/secret`) — never plaintext!
+version: "1"
+
+profiles:
+  # 1. Remote Streamable HTTP MCP Server (e.g. internal knowledge base MCP)
+  - id: kb_remote_mcp
+    kind: mcp
+    description: Read-only engineering knowledge base over Streamable HTTP MCP
+    transport: streamable_http
+    url: https://kb-mcp.internal.example.com/mcp
+    bearer_token_ref: env:MCP_KB_TOKEN
+    headers:
+      X-Client-Name: agentteamgraph
+    timeout_seconds: 30
+    sse_read_timeout_seconds: 180
+    allowed_tools:
+      - kb_search
+      - kb_read
+
+  # 2. Local stdio MCP Server
+  - id: local_tools_mcp
+    kind: mcp
+    description: Local developer stdio MCP helper
+    transport: stdio
+    command: python
+    args: ["-m", "my_local_mcp_server"]
+    allowed_tools: []
+
+  # 3. Feishu Custom Bot Webhook (notifications & HITL approval cards)
+  - id: feishu_qa_webhook
+    kind: feishu
+    description: QA release channel Feishu webhook bot
+    mode: webhook
+    webhook_url_ref: env:FEISHU_WEBHOOK_URL
+    webhook_secret_ref: env:FEISHU_WEBHOOK_SECRET
+    verification_token_ref: env:FEISHU_VERIFICATION_TOKEN
+    timeout_seconds: 15
+
+  # 4. Feishu OpenAPI App Bot (direct interactive approval cards to chat/user)
+  - id: feishu_app_bot
+    kind: feishu
+    description: Enterprise Feishu App Bot with allowlisted chats
+    mode: app
+    base_url: https://open.feishu.cn
+    app_id_ref: env:FEISHU_APP_ID
+    app_secret_ref: env:FEISHU_APP_SECRET
+    verification_token_ref: env:FEISHU_VERIFICATION_TOKEN
+    default_receive_id_type: chat_id
+    default_receive_id: oc_example_chat_id
+    allowed_receive_ids:
+      - oc_example_chat_id
+
+  # 5. Self-Hosted GitLab Instance (strict project allowlist)
+  - id: gitlab_internal
+    kind: gitlab
+    description: Internal GitLab server for issues, MR comments, and CI pipelines
+    base_url: https://gitlab.internal.example.com
+    token_ref: env:GITLAB_TOKEN
+    allowed_projects:
+      - platform/backend-service
+      - game/client-unity
+    default_labels:
+      - agentteamgraph
+      - automated
+
+  # 6. Jenkins CI/CD Server (strict job allowlist + CSRF Crumb)
+  - id: jenkins_main
+    kind: jenkins
+    description: Internal Jenkins server for allowlisted build jobs
+    base_url: https://jenkins.internal.example.com
+    user_ref: env:JENKINS_USER
+    token_ref: env:JENKINS_API_TOKEN
+    use_crumb: true
+    allowed_jobs:
+      - game/client-perf-build
+      - qa/nightly-smoke
+
+  # 7. Local Coding CLI Agent (configurable timeout)
+  - id: codex_cli
+    kind: cli_agent
+    command: codex
+    args_template: ["exec", "{prompt_file}"]
+    timeout_seconds: 900

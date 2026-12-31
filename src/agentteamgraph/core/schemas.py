@@ -39,6 +39,9 @@ class AdapterType(StrEnum):
     CLI_AGENT = "cli_agent"
     LOCAL_TOOL = "local_tool"
     MCP_TOOL = "mcp_tool"
+    FEISHU = "feishu"
+    GITLAB = "gitlab"
+    JENKINS = "jenkins"
 
 
 class WorkOrderStatus(StrEnum):
@@ -93,21 +96,28 @@ class LocalToolConfig(BaseModel):
     working_dir: str | None = None
     allow_write: bool = False
     timeout_seconds: int = Field(default=60, ge=5, le=600)
+    param_patterns: dict[str, str] = Field(default_factory=dict)
 
 
 class CliAgentConfig(BaseModel):
     command: str = "codex"
     args_template: list[str] = Field(default_factory=lambda: ["exec", "{prompt_file}"])
     working_dir_policy: str = "repo_local_path"
+    timeout_seconds: int = Field(default=600, ge=30, le=3600)
 
 
 class McpServerConfig(BaseModel):
     id: str
-    transport: str = Field(default="stdio", description="stdio | sse")
+    transport: str = Field(default="stdio", description="stdio | streamable_http | http | sse")
     command: str | None = None
     args: list[str] = Field(default_factory=list)
     url: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict)
+    bearer_token_ref: str | None = None
+    timeout_seconds: int = Field(default=30, ge=1, le=3600)
+    sse_read_timeout_seconds: int = Field(default=300, ge=5, le=3600)
+    allowed_tools: list[str] = Field(default_factory=list)
 
 
 class AdaptersConfig(BaseModel):
@@ -231,6 +241,7 @@ class WorkOrder(BaseModel):
     created_by_pack: str = ""
     agent_id: str = ""
     workspace_id: str = ""
+    integration_profile_id: str | None = None
 
 
 class ApprovalDecision(BaseModel):
@@ -363,6 +374,7 @@ class AgentSpec(BaseModel):
     )
     allowed_local_tools: list[str] = Field(default_factory=list)
     allowed_mcp_servers: list[str] = Field(default_factory=list)
+    allowed_integration_profiles: list[str] = Field(default_factory=list)
     risk_ceiling: RiskLevel = RiskLevel.READ_ONLY
 
     # Execution behavior
@@ -423,6 +435,7 @@ class MissionSpec(BaseModel):
     budget: ExecutionBudget = Field(default_factory=ExecutionBudget)
     preset: str | None = None
     policy_rules: list[str] = Field(default_factory=list)
+    integration_profile_ids: list[str] = Field(default_factory=list)
     adapters: AdaptersConfig = Field(default_factory=AdaptersConfig)
     metadata: dict[str, Any] = Field(default_factory=dict)
 

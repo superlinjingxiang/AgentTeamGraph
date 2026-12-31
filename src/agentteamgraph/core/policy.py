@@ -540,6 +540,17 @@ class PolicyEngine:
                 f"MCP server escalation rejected for `{child.name}`: {extra_mcp} not granted to parent."
             )
 
+        if not set(child.allowed_integration_profiles).issubset(
+            set(parent.allowed_integration_profiles)
+        ):
+            extra_profiles = sorted(
+                set(child.allowed_integration_profiles) - set(parent.allowed_integration_profiles)
+            )
+            raise PolicyViolation(
+                f"Integration profile escalation rejected for `{child.name}`: "
+                f"{extra_profiles} not granted to parent."
+            )
+
     def validate_update(
         self,
         mission: MissionSpec,
@@ -610,6 +621,18 @@ class PolicyEngine:
                 f"MCP server escalation rejected on update for `{existing.agent_id}`: {extra_mcp}."
             )
 
+        if not set(updated.allowed_integration_profiles).issubset(
+            set(existing.allowed_integration_profiles)
+        ):
+            extra_profiles = sorted(
+                set(updated.allowed_integration_profiles)
+                - set(existing.allowed_integration_profiles)
+            )
+            raise PolicyViolation(
+                f"Integration profile escalation rejected on update for `{existing.agent_id}`: "
+                f"{extra_profiles}."
+            )
+
         ws_by_id = {ws.id: ws for ws in mission.workspaces}
         unknown_ws = [wid for wid in updated.workspace_ids if wid not in ws_by_id]
         if unknown_ws:
@@ -642,6 +665,12 @@ class PolicyEngine:
             if not set(updated.allowed_mcp_servers).issubset(set(parent.allowed_mcp_servers)):
                 raise PolicyViolation(
                     "Updated allowed_mcp_servers exceed parent allowed_mcp_servers."
+                )
+            if not set(updated.allowed_integration_profiles).issubset(
+                set(parent.allowed_integration_profiles)
+            ):
+                raise PolicyViolation(
+                    "Updated allowed_integration_profiles exceed parent allowed_integration_profiles."
                 )
             self._validate_path_attenuation(
                 owner_label="parent",
@@ -717,6 +746,27 @@ class PolicyEngine:
                         f"WorkOrder `{wo.id}` risk_level `{wo.risk_level.value}` exceeds agent "
                         f"`{agent.agent_id}` risk_ceiling `{agent.risk_ceiling.value}`."
                     )
+                profile_id = (
+                    wo.integration_profile_id or str(wo.payload.get("profile_id") or "").strip()
+                )
+                if (
+                    profile_id
+                    and agent.allowed_integration_profiles
+                    and profile_id not in agent.allowed_integration_profiles
+                ):
+                    raise PolicyViolation(
+                        f"WorkOrder `{wo.id}` requests integration profile `{profile_id}`, "
+                        f"which is not allowed for agent `{agent.agent_id}`."
+                    )
+                if wo.adapter_type == AdapterType.MCP_TOOL and agent.allowed_mcp_servers:
+                    srv_id = str(
+                        wo.payload.get("server_id") or wo.integration_profile_id or ""
+                    ).strip()
+                    if srv_id and srv_id not in agent.allowed_mcp_servers:
+                        raise PolicyViolation(
+                            f"WorkOrder `{wo.id}` requests MCP server `{srv_id}`, "
+                            f"which is not allowed for agent `{agent.agent_id}`."
+                        )
 
         validated = list(work_orders)
         for hook in self._guardrails:
