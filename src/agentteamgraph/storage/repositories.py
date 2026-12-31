@@ -87,7 +87,19 @@ class MissionRepository(BaseRepository):
         status: str | None = None,
         limit: int = 50,
     ) -> list[MissionSpec]:
-        query = "SELECT manifest_json FROM missions"
+        records = await self.list_mission_records(status=status, limit=limit)
+        return [record["mission"] for record in records]
+
+    async def list_mission_records(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        query = (
+            "SELECT mission_id, thread_id, title, preset, status, manifest_json, "
+            "created_at, updated_at FROM missions"
+        )
         params: list[Any] = []
         if status is not None:
             query += " WHERE status = ?"
@@ -95,7 +107,19 @@ class MissionRepository(BaseRepository):
         query += " ORDER BY updated_at DESC, created_at DESC LIMIT ?"
         params.append(limit)
         rows = await self._driver.fetchall(query, params)
-        return [MissionSpec.model_validate_json(str(r["manifest_json"])) for r in rows]
+        return [
+            {
+                "mission_id": str(r["mission_id"]),
+                "thread_id": str(r["thread_id"]),
+                "title": str(r["title"]),
+                "preset": str(r["preset"]) if r["preset"] is not None else None,
+                "status": str(r["status"]),
+                "created_at": str(r["created_at"]),
+                "updated_at": str(r["updated_at"]),
+                "mission": MissionSpec.model_validate_json(str(r["manifest_json"])),
+            }
+            for r in rows
+        ]
 
     async def save_agent(self, agent: AgentSpec) -> None:
         now = utc_now_iso()

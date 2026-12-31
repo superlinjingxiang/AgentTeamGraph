@@ -106,6 +106,31 @@ class ExecutionSettings(BaseModel):
     http_max_retries: int = Field(default=2, ge=0, le=5)
 
 
+class ObserverSettings(BaseModel):
+    """Read-only live session observation settings for external IDE/CLI agent transcripts."""
+
+    antigravity_brain_dir: str | None = None
+    codex_sessions_dir: str | None = None
+    active_window_seconds: int = Field(default=120, ge=15, le=3600)
+    max_sessions: int = Field(default=30, ge=1, le=200)
+
+    def resolve_antigravity_brain_dir(self, *, demo: bool = False) -> Path | None:
+        if self.antigravity_brain_dir and self.antigravity_brain_dir.strip():
+            return Path(self.antigravity_brain_dir.strip()).expanduser()
+        if demo:
+            return None
+        candidate = Path.home() / ".gemini" / "antigravity" / "brain"
+        return candidate if candidate.is_dir() else None
+
+    def resolve_codex_sessions_dir(self, *, demo: bool = False) -> Path | None:
+        if self.codex_sessions_dir and self.codex_sessions_dir.strip():
+            return Path(self.codex_sessions_dir.strip()).expanduser()
+        if demo:
+            return None
+        candidate = Path.home() / ".codex" / "sessions"
+        return candidate if candidate.is_dir() else None
+
+
 class RuntimeSettings(BaseSettings):
     """Top-level L1 infrastructure settings loaded from environment / `.env`.
 
@@ -143,6 +168,12 @@ class RuntimeSettings(BaseSettings):
     atg_max_cli_timeout_seconds: int = Field(default=3600, ge=60, le=7200)
     atg_default_http_timeout_seconds: int = Field(default=30, ge=5, le=300)
     atg_http_max_retries: int = Field(default=2, ge=0, le=5)
+
+    # Read-only external session observers
+    atg_antigravity_brain_dir: str | None = Field(default=None)
+    atg_codex_sessions_dir: str | None = Field(default=None)
+    atg_observer_active_window_seconds: int = Field(default=120, ge=15, le=3600)
+    atg_observer_max_sessions: int = Field(default=30, ge=1, le=200)
 
     # LLM routing & credentials
     atg_fast_model: str = Field(default="openai:gpt-4o-mini")
@@ -196,6 +227,15 @@ class RuntimeSettings(BaseSettings):
             max_cli_timeout_seconds=self.atg_max_cli_timeout_seconds,
             default_http_timeout_seconds=self.atg_default_http_timeout_seconds,
             http_max_retries=self.atg_http_max_retries,
+        )
+
+    @property
+    def observer(self) -> ObserverSettings:
+        return ObserverSettings(
+            antigravity_brain_dir=self.atg_antigravity_brain_dir,
+            codex_sessions_dir=self.atg_codex_sessions_dir,
+            active_window_seconds=self.atg_observer_active_window_seconds,
+            max_sessions=self.atg_observer_max_sessions,
         )
 
     def has_live_llm_key(self) -> bool:
@@ -282,6 +322,7 @@ __all__ = [
     "AuthSettings",
     "ExecutionSettings",
     "LlmSettings",
+    "ObserverSettings",
     "RuntimeSettings",
     "StorageSettings",
     "find_project_root",

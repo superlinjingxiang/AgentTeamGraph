@@ -70,3 +70,69 @@ def test_api_full_demo_workflow(tmp_path: Path) -> None:
         assert chat_post.status_code == 200
         chat_hist = client.get(f"/api/chat/{thread_id}").json()
         assert len(chat_hist["messages"]) == 2
+
+
+def test_api_mission_summaries_and_deep_agent_spawn(tmp_path: Path) -> None:
+    ws = tmp_path / "sample_repo"
+    (ws / "src").mkdir(parents=True)
+    (ws / "README.md").write_text("# Sample Repo\n", encoding="utf-8")
+
+    settings = RuntimeSettings(
+        atg_mode="demo",
+        atg_data_dir=str(tmp_path / ".local"),
+    )
+    app = create_app(demo=True, root_dir=tmp_path, settings=settings)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/missions",
+            json={
+                "prompt": "Audit sample_repo with a 3-tier team.",
+                "workspace_paths": [str(ws)],
+                "preset": "deep_engineering_team",
+                "max_rounds": 2,
+            },
+        )
+        assert created.status_code == 200, created.text
+        mission_id = created.json()["mission_id"]
+        thread_id = created.json()["thread_id"]
+        root_id = created.json()["root_agent"]["agent_id"]
+
+        listed = client.get("/api/missions")
+        assert listed.status_code == 200
+        body = listed.json()
+        assert any(m["mission_id"] == mission_id for m in body["missions"])
+        summary = next(s for s in body["summaries"] if s["mission_id"] == mission_id)
+        assert summary["thread_id"] == thread_id
+        assert summary["status"] == "active"
+        assert summary["preset"] == "deep_engineering_team"
+        assert summary["workspace_count"] == 1
+        assert summary["max_rounds"] == 2
+
+        spawn = client.post(
+            "/api/agents",
+            json={
+                "mission_id": mission_id,
+                "parent_id": root_id,
+                "name": "platform_lead",
+                "role": "Platform Lead",
+                "system_prompt": "Coordinate reliability checks.",
+                "execution_mode": "deep_agent",
+                "use_code_interpreter": True,
+                "subagent_profiles": [
+                    {
+                        "name": "perf_analyst",
+                        "description": "Profiles hot paths",
+                        "system_prompt": "Find latency regressions.",
+                        "mode": "isolated",
+                        "model_tier": "fast",
+                    }
+                ],
+                "risk_ceiling": "read_only",
+            },
+        )
+        assert spawn.status_code == 200, spawn.text
+        agent = spawn.json()["agent"]
+        assert agent["execution_mode"] == "deep_agent"
+        assert agent["use_code_interpreter"] is True
+        assert [p["name"] for p in agent["subagent_profiles"]] == ["perf_analyst"]

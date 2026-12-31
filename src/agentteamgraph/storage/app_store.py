@@ -220,6 +220,14 @@ class AppStore:
     ) -> list[MissionSpec]:
         return await self.missions.list_missions(status=status, limit=limit)
 
+    async def list_mission_records(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        return await self.missions.list_mission_records(status=status, limit=limit)
+
     async def save_agent(self, agent: AgentSpec) -> None:
         await self.missions.save_agent(agent)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -28,11 +29,19 @@ from agentteamgraph.core.schemas import (
     AgentStatus,
     ApprovalAction,
     ApprovalDecision,
+    ExecutionMode,
     RevenueEntry,
     RiskLevel,
+    SubAgentProfile,
     WorkOrderStatus,
 )
 from agentteamgraph.graph.runtime import AgentTeamRuntime
+from agentteamgraph.observers import (
+    AntigravityTranscriptObserver,
+    CodexSessionObserver,
+    ObserverRegistry,
+    resolve_local_brand_icon,
+)
 from agentteamgraph.packs.registry import PackRegistry
 
 
@@ -96,6 +105,9 @@ class AgentSpawnRequest(BaseModel):
     allowed_mcp_servers: list[str] | None = None
     allowed_integration_profiles: list[str] | None = None
     risk_ceiling: RiskLevel = RiskLevel.READ_ONLY
+    execution_mode: ExecutionMode = ExecutionMode.LANGGRAPH_PROMPT
+    subagent_profiles: list[SubAgentProfile] = Field(default_factory=list)
+    use_code_interpreter: bool = True
     timeout_seconds: int = Field(default=180, ge=10, le=1800)
 
 
@@ -122,6 +134,22 @@ def create_app(
     pack_registry = PackRegistry()
     auth_provider = build_auth_provider(runtime.settings.auth)
     approval_gateway = InboundApprovalGateway(integrations=runtime.integrations)
+    observer_cfg = runtime.settings.observer
+    observer_registry = ObserverRegistry(
+        [
+            AntigravityTranscriptObserver(
+                observer_cfg.resolve_antigravity_brain_dir(demo=demo),
+                active_window_seconds=observer_cfg.active_window_seconds,
+                secrets=runtime.secrets,
+                enable_live_service=not demo,
+            ),
+            CodexSessionObserver(
+                observer_cfg.resolve_codex_sessions_dir(demo=demo),
+                active_window_seconds=observer_cfg.active_window_seconds,
+                secrets=runtime.secrets,
+            ),
+        ]
+    )
 
     def _require_roles(*roles: Role) -> Any:
         async def _dep(request: Request) -> ActorContext:
@@ -444,10 +472,28 @@ def create_app(
         status: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        missions = await runtime.app_store.list_missions(status=status, limit=limit)
+        records = await runtime.app_store.list_mission_records(status=status, limit=limit)
+        missions = [record["mission"] for record in records]
+        summaries = [
+            {
+                "mission_id": record["mission_id"],
+                "thread_id": record["thread_id"],
+                "title": record["title"],
+                "preset": record["preset"],
+                "status": record["status"],
+                "executive_role": record["mission"].executive_role,
+                "objective": record["mission"].objective,
+                "workspace_count": len(record["mission"].workspaces),
+                "max_rounds": record["mission"].budget.max_rounds,
+                "created_at": record["created_at"],
+                "updated_at": record["updated_at"],
+            }
+            for record in records
+        ]
         return {
             "count": len(missions),
             "missions": [m.model_dump(mode="json") for m in missions],
+            "summaries": summaries,
         }
 
     @api.post("/api/missions")
@@ -554,6 +600,9 @@ def create_app(
                 allowed_integration_profiles=req.allowed_integration_profiles,
                 risk_ceiling=req.risk_ceiling,
                 mission=req.mission,
+                execution_mode=req.execution_mode,
+                subagent_profiles=req.subagent_profiles,
+                use_code_interpreter=req.use_code_interpreter,
                 timeout_seconds=req.timeout_seconds,
             )
         except PolicyViolation as exc:
@@ -600,6 +649,100 @@ def create_app(
             "count": len(presets),
             "presets": presets,
         }
+
+    # ------------------------------------------------------------------
+    # Live Read-Only Session Observer Endpoints (Antigravity, etc.)
+    # ------------------------------------------------------------------
+
+    @api.get("/api/sessions")
+    async def list_observed_sessions(
+        limit: int = 30,
+        active_only: bool = False,
+        source: str | None = None,
+        _actor: ActorContext = _require_roles(Role.VIEWER, Role.OPERATOR, Role.APPROVER),
+    ) -> dict[str, Any]:
+        bounded = max(1, min(200, limit))
+        return await asyncio.to_thread(
+            observer_registry.snapshot,
+            limit=bounded,
+            active_only=active_only,
+            source=source,
+        )
+
+    @api.get("/api/sessions/stream")
+    async def stream_observed_sessions(
+        request: Request,
+        limit: int = 30,
+        active_only: bool = False,
+        source: str | None = None,
+        interval_seconds: float = 2.0,
+        max_events: int | None = None,
+        _actor: ActorContext = _require_roles(Role.VIEWER, Role.OPERATOR, Role.APPROVER),
+    ) -> StreamingResponse:
+        bounded_limit = max(1, min(200, limit))
+        poll_interval = max(1.0, min(30.0, interval_seconds))
+
+        async def _event_gen() -> AsyncIterator[str]:
+            sent = 0
+            while True:
+                if await request.is_disconnected():
+                    break
+                snap = await asyncio.to_thread(
+                    observer_registry.snapshot,
+                    limit=bounded_limit,
+                    active_only=active_only,
+                    source=source,
+                )
+                yield f"event: snapshot\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
+                sent += 1
+                if max_events is not None and sent >= max_events:
+                    break
+                await asyncio.sleep(poll_interval)
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @api.get("/api/observers/icons/{source}")
+    async def get_observer_brand_icon(
+        source: str,
+        theme: str = "dark",
+    ) -> FileResponse:
+        resolved = resolve_local_brand_icon(
+            source,
+            data_dir=runtime.settings.data_dir(root_dir),
+            theme=theme,
+            demo=demo,
+        )
+        if resolved is None:
+            raise HTTPException(status_code=404, detail=f"No local brand icon for `{source}`.")
+        icon_path, media_type = resolved
+        return FileResponse(
+            icon_path,
+            media_type=media_type,
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+
+    @api.get("/api/sessions/{session_id}")
+    async def get_observed_session(
+        session_id: str,
+        events_limit: int = 80,
+        _actor: ActorContext = _require_roles(Role.VIEWER, Role.OPERATOR, Role.APPROVER),
+    ) -> dict[str, Any]:
+        bounded_events = max(0, min(300, events_limit))
+        detail = await asyncio.to_thread(
+            observer_registry.get_session,
+            session_id,
+            events_limit=bounded_events,
+        )
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Session `{session_id}` not found.")
+        return detail.model_dump(mode="json")
 
     # Serve built Vite frontend if present
     dist_dir = (root_dir or find_project_root()) / "web" / "dist"
