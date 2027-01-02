@@ -1,15 +1,18 @@
 # AgentTeamGraph
 
-> **Prompt-Driven Hierarchical Multi-Agent Control Plane on LangGraph — Top-Level Executive Orchestration, Scoped Sub-Agent Delegation, Fail-Closed HITL Approvals & Zero-API-Key MCP Mode**
+> **Watch your Codex / Antigravity / Claude Code agents work live on a Stacklands-style card board & 3D topology — powered by a LangGraph Hierarchical Control Plane with Fail-Closed HITL Approvals & Zero-API-Key MCP Mode**
 
 [简体中文](./README.zh-CN.md) | English
 
-**AgentTeamGraph** is an open-source **LangGraph multi-agent executive control plane**. Give a top-level decision team minimal inputs — **prompts defining roles, goals, and local workspace paths** — and let it dynamically spawn and manage scoped sub-agents across projects, iterate in a bounded autonomous feedback loop, delegate execution through pluggable Layer-2 adapters, and gate every write-capable spawn or external side effect behind durable human-in-the-loop (HITL) approvals.
+![AgentTeamGraph Multi-Repo Growth Hub & Channel Config](./docs/assets/growth-hub.png)
 
-> **Project Status (`v0.2.0` Released in `main` → `v0.3.0-dev` on `dev`)**
-> - **Implemented (`v0.2.0` — Live in `main`)**: Generic `MissionSpec` & `AgentSpec`, `PolicyEngine` (local workspace path sandboxing + monotonic permission attenuation), `AgentManagerService` (runtime spawn / update / cascade-terminate), `orchestrator_graph.py` bounded autonomous feedback loop (`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`), `LocalWorkspaceScanner`, declarative `software_delivery` & `research_team` presets + migrated `solo_founder` preset, `atg mission` / `atg agent` CLI, 9 `atg_*` MCP tools (17 total on `atg mcp` with 8 `atg_portfolio_*` solo-founder tools), and v0.2 REST API + HITL approval resume. See the architecture specs: [Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md) | [架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md).
-> - **Implemented (`v0.3.0-dev` — Active on `dev` branch)**: 3-Tier **Deep Agents Team Lead** runtime (`ExecutionMode.DEEP_AGENT` with optional `uv sync --extra deepagents` / `deepagents[quickjs]`, `SubAgentProfile`, QuickJS `CodeInterpreterMiddleware` `task()` fan-out + `FilesystemPermission` bridged from `PolicyEngine`), flagship `deep_engineering_team` preset, and CLI/MCP exposure (`atg agent spawn --execution-mode deep_agent --members-json ...`, `atg_spawn_agent`).
-> - **Planned (`v0.3.0` remaining)**: Web UI `MissionPromptBar` + live `AgentTreePanel` org chart, GIF demo & launch polish.
+**AgentTeamGraph** turns background multi-agent runs into an observable, controllable workspace: inspect active **Antigravity & Codex** sessions and nested sub-agents live on a **Stacklands-style tabletop board** and **3D topology map**, orchestrate bounded LangGraph feedback loops with strict `PolicyEngine` path sandboxing & monotonic permission attenuation, gate every write-capable spawn or external side effect behind durable SQLite HITL approvals, and manage multi-repo open-source launches from the built-in **Growth Hub** — all without paying for extra LLM API keys.
+
+> **What's Live Now (`main` + `feat/rsi-worktree-evolution`)**
+> - **Live Multi-Agent Visualizer (`Stacklands` Tabletop + 3D Topology + Split Inspector)**: Real-time SSE stream observing local Antigravity & Codex root sessions, nested sub-agent stacks, active phase (`coding` / `testing` / `researching` / `reviewing`), touched files, thoughts, and tool timelines.
+> - **Autonomous LangGraph Control Plane**: Generic `MissionSpec` & `AgentSpec`, `PolicyEngine` (workspace sandboxing + monotonic `child <= parent` attenuation), `AgentManagerService`, bounded `StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`, 3-tier **Deep Agents Team Lead** (`ExecutionMode.DEEP_AGENT`), and 17+ zero-API-key MCP tools (`atg mcp`).
+> - **Isolated Worktree Evolution Lab & Multi-Repo Growth Hub**: Parallel git-worktree experiment ledger (`Evolution Lab`) plus a Layer-2 secret-isolated **Growth Hub** (`开源推广`) for managing multiple public GitHub repos, forum channel accounts, platform-native launch drafts, and live GitHub Traffic tracking.
+> - **Architecture Blueprints**: [Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md) | [架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md).
 
 ---
 

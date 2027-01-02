@@ -657,3 +657,134 @@ export interface SessionsSnapshotResponse {
   sessions: ObservedSessionSummary[];
   flat_sessions: ObservedSessionSummary[];
 }
+
+export type ChannelDeliveryMode = "official_api" | "local_bridge" | "copilot_assist";
+
+export type ChannelPlatform =
+  | "devto"
+  | "hashnode"
+  | "discourse"
+  | "github_issue"
+  | "show_hn"
+  | "reddit"
+  | "v2ex"
+  | "linux_do"
+  | "ruanyf_weekly"
+  | "juejin"
+  | "zhihu"
+  | "x_twitter"
+  | "xiaohongshu"
+  | "awesome_pr"
+  | "custom";
+
+export type DraftStatus = "draft" | "ready" | "published" | "failed";
+
+export interface PlatformCatalogItem {
+  platform: ChannelPlatform;
+  display_name: string;
+  locale: string;
+  default_mode: ChannelDeliveryMode;
+  submit_url: string;
+  default_base_url: string;
+  default_target_section: string;
+  credential_hint: string;
+  anti_ban_note: string;
+  max_title_len: number;
+}
+
+export interface GrowthProject {
+  project_id: string;
+  repo_full_name: string;
+  display_name: string;
+  repo_url: string;
+  tagline_zh: string;
+  tagline_en: string;
+  highlights: string[];
+  demo_url: string;
+  topics: string[];
+  target_audience: string;
+  enabled: boolean;
+  updated_at?: string;
+}
+
+export interface ChannelAccountSummary {
+  channel_id: string;
+  platform: ChannelPlatform;
+  display_name: string;
+  delivery_mode: ChannelDeliveryMode;
+  enabled: boolean;
+  account_handle: string;
+  profile_url: string;
+  submit_url: string;
+  base_url: string;
+  target_section: string;
+  has_credential: boolean;
+  credential_ref_hint: string;
+  default_tags: string[];
+  tone_notes: string;
+  metadata: Record<string, unknown>;
+  updated_at?: string;
+}
+
+export interface ChannelDraftPost {
+  draft_id: string;
+  project_id: string;
+  channel_id: string;
+  platform: ChannelPlatform;
+  locale: string;
+  title: string;
+  body_markdown: string;
+  tags: string[];
+  submit_url: string;
+  status: DraftStatus;
+  published_url: string;
+  published_at?: string | null;
+  notes: string;
+  updated_at?: string;
+}
+
+export interface RepoReferrer {
+  referrer: string;
+  count: number;
+  uniques: number;
+}
+
+export interface RepoTrafficSnapshot {
+  project_id: string;
+  repo_full_name: string;
+  stars: number;
+  forks: number;
+  open_issues: number;
+  views_14d: number;
+  unique_visitors_14d: number;
+  clones_14d: number;
+  unique_cloners_14d: number;
+  referrers: RepoReferrer[];
+  topics: string[];
+  has_description: boolean;
+  captured_at: string;
+  error?: string | null;
+}
+
+export interface GrowthHubStateResponse {
+  state_file: string;
+  projects: GrowthProject[];
+  channels: ChannelAccountSummary[];
+  drafts: ChannelDraftPost[];
+  traffic: Record<string, RepoTrafficSnapshot>;
+  catalog: PlatformCatalogItem[];
+}
+
+export interface ChannelPublishResult {
+  ok: boolean;
+  dry_run: boolean;
+  channel_id: string;
+  platform: ChannelPlatform;
+  delivery_mode: ChannelDeliveryMode;
+  status: DraftStatus;
+  summary: string;
+  published_url: string;
+  submit_url: string;
+  preview: Record<string, unknown>;
+  errors: string[];
+}

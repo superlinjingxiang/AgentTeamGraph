@@ -9,6 +9,7 @@ import {
   GitBranch,
   Globe,
   LayoutDashboard,
+  Megaphone,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { api } from "./api";
 import { useI18n } from "./i18n";
 import { ApprovalInbox } from "./components/ApprovalInbox";
 import { EvolutionLedgerPanel } from "./components/EvolutionLedgerPanel";
+import { GrowthHubPanel } from "./components/GrowthHubPanel";
 import { IntegrationsPanel } from "./components/IntegrationsPanel";
 import { LiveActivityPanel } from "./components/LiveActivityPanel";
 import { MissionPromptBar } from "./components/MissionPromptBar";
@@ -42,6 +44,7 @@ type TabId =
   | "live"
   | "missions"
   | "evolution"
+  | "growth"
   | "approvals"
   | "overview"
   | "warroom"
@@ -366,6 +369,11 @@ export function App() {
       icon: <FlaskConical className="h-4 w-4" aria-hidden="true" />,
     },
     {
+      id: "growth",
+      label: t("tab.growth"),
+      icon: <Megaphone className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
       id: "approvals",
       label: t("tab.approvals"),
       icon: <ShieldCheck className="h-4 w-4" aria-hidden="true" />,
@@ -653,6 +661,8 @@ export function App() {
         )}
 
         {tab === "evolution" && <EvolutionLedgerPanel />}
+
+        {tab === "growth" && <GrowthHubPanel />}
 
         {tab === "approvals" && (
           <div className="space-y-5">

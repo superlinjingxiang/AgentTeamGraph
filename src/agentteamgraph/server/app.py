@@ -51,6 +51,7 @@ from agentteamgraph.observers import (
     resolve_local_brand_icon,
 )
 from agentteamgraph.packs.registry import PackRegistry
+from agentteamgraph.server.growth_routes import build_growth_router
 
 
 class PlanRunRequest(BaseModel):
@@ -706,9 +707,7 @@ def create_app(
     async def get_experiment(experiment_id: str) -> dict[str, Any]:
         record = await runtime.app_store.get_experiment(experiment_id)
         if record is None:
-            raise HTTPException(
-                status_code=404, detail=f"Experiment `{experiment_id}` not found."
-            )
+            raise HTTPException(status_code=404, detail=f"Experiment `{experiment_id}` not found.")
         return record.model_dump(mode="json")
 
     @api.post("/api/experiments/run")
@@ -763,9 +762,7 @@ def create_app(
             lesson=req.lesson,
         )
         if updated is None:
-            raise HTTPException(
-                status_code=404, detail=f"Experiment `{experiment_id}` not found."
-            )
+            raise HTTPException(status_code=404, detail=f"Experiment `{experiment_id}` not found.")
         return updated.model_dump(mode="json")
 
     # ------------------------------------------------------------------
@@ -861,6 +858,14 @@ def create_app(
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Session `{session_id}` not found.")
         return detail.model_dump(mode="json")
+
+    api.include_router(
+        build_growth_router(
+            data_dir=runtime.settings.data_dir(root_dir),
+            secret_resolver=runtime.secrets,
+            require_roles=_require_roles,
+        )
+    )
 
     # Serve built Vite frontend if present
     dist_dir = (root_dir or find_project_root()) / "web" / "dist"

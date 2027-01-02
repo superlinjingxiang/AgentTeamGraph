@@ -3,11 +3,19 @@ import type {
   AgentSpawnPayload,
   AgentTreeNode,
   ApprovalDecisionPayload,
+  ChannelAccountSummary,
+  ChannelDeliveryMode,
+  ChannelDraftPost,
+  ChannelPlatform,
+  ChannelPublishResult,
   ChatMessage,
+  DraftStatus,
   ExperimentListResponse,
   ExperimentRecord,
   ExperimentRunPayload,
   ExperimentVerdict,
+  GrowthHubStateResponse,
+  GrowthProject,
   HealthResponse,
   IntegrationSummary,
   MissionCreateResponse,
@@ -17,6 +25,7 @@ import type {
   ObservedSessionDetail,
   OverviewResponse,
   PresetSummary,
+  RepoTrafficSnapshot,
   SessionsSnapshotResponse,
 } from "./types";
 
@@ -173,5 +182,110 @@ export const api = {
   getSessionDetail: (sessionId: string, eventsLimit = 80) =>
     jsonFetch<ObservedSessionDetail>(
       `/api/sessions/${encodeURIComponent(sessionId)}?events_limit=${eventsLimit}`,
+    ),
+
+  // Open-Source Growth & Multi-Forum Channel Hub API
+  getGrowthState: () => jsonFetch<GrowthHubStateResponse>("/api/growth/state"),
+  upsertGrowthProject: (body: {
+    project_id?: string;
+    repo_full_name: string;
+    display_name: string;
+    repo_url?: string;
+    tagline_zh?: string;
+    tagline_en?: string;
+    highlights?: string[];
+    demo_url?: string;
+    topics?: string[];
+    target_audience?: string;
+    enabled?: boolean;
+  }) =>
+    jsonFetch<{ project: GrowthProject }>("/api/growth/projects", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteGrowthProject: (projectId: string) =>
+    jsonFetch<{ deleted: boolean }>(`/api/growth/projects/${encodeURIComponent(projectId)}`, {
+      method: "DELETE",
+    }),
+  importGitHubProjects: (owner?: string, limit = 15) =>
+    jsonFetch<{ imported_count: number; imported: GrowthProject[] }>(
+      "/api/growth/projects/import-github",
+      {
+        method: "POST",
+        body: JSON.stringify({ owner: owner || null, limit }),
+      },
+    ),
+  syncGrowthTraffic: (projectId: string) =>
+    jsonFetch<{ traffic: RepoTrafficSnapshot }>(
+      `/api/growth/projects/${encodeURIComponent(projectId)}/sync-traffic`,
+      { method: "POST" },
+    ),
+  upsertGrowthChannel: (body: {
+    channel_id?: string;
+    platform: ChannelPlatform;
+    display_name: string;
+    delivery_mode: ChannelDeliveryMode;
+    enabled: boolean;
+    account_handle?: string;
+    profile_url?: string;
+    submit_url?: string;
+    base_url?: string;
+    target_section?: string;
+    credential_ref?: string | null;
+    secret_value?: string | null;
+    clear_secret?: boolean;
+    default_tags?: string[];
+    tone_notes?: string;
+    metadata?: Record<string, unknown>;
+  }) =>
+    jsonFetch<{ channel: ChannelAccountSummary }>("/api/growth/channels", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteGrowthChannel: (channelId: string) =>
+    jsonFetch<{ deleted: boolean }>(`/api/growth/channels/${encodeURIComponent(channelId)}`, {
+      method: "DELETE",
+    }),
+  generateGrowthDrafts: (projectId: string, channelIds: string[] = [], overwriteExisting = false) =>
+    jsonFetch<{ generated_count: number; drafts: ChannelDraftPost[] }>(
+      "/api/growth/drafts/generate",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          project_id: projectId,
+          channel_ids: channelIds,
+          overwrite_existing: overwriteExisting,
+        }),
+      },
+    ),
+  upsertGrowthDraft: (body: {
+    draft_id: string;
+    project_id: string;
+    channel_id: string;
+    platform: ChannelPlatform;
+    locale: string;
+    title: string;
+    body_markdown: string;
+    tags: string[];
+    submit_url: string;
+    status: DraftStatus;
+    published_url: string;
+    notes: string;
+  }) =>
+    jsonFetch<{ draft: ChannelDraftPost }>("/api/growth/drafts", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteGrowthDraft: (draftId: string) =>
+    jsonFetch<{ deleted: boolean }>(`/api/growth/drafts/${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+    }),
+  publishGrowthDraft: (draftId: string, dryRun = true) =>
+    jsonFetch<{ result: ChannelPublishResult; draft: ChannelDraftPost }>(
+      `/api/growth/drafts/${encodeURIComponent(draftId)}/publish`,
+      {
+        method: "POST",
+        body: JSON.stringify({ dry_run: dryRun }),
+      },
     ),
 };

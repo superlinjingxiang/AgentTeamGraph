@@ -1,15 +1,18 @@
 # AgentTeamGraph
 
-> **基于 LangGraph 的提示词驱动分层多智能体控制面 —— 顶层决策编排、受限子 Agent 协同、默认关闭的 HITL 人工审批与零 API Key MCP 模式**
+> **把正在干活的 Codex / Antigravity / Claude Code 多智能体变成《堆叠大陆》实时卡牌桌与 3D 星图控制面 —— 基于 LangGraph 分层编排、默认关闭的 HITL 人工审批与零 API Key MCP 模式**
 
 [English](./README.md) | 简体中文
 
-**AgentTeamGraph** 是一个开源的 **LangGraph 多智能体顶层决策控制面（Executive Control Plane）**。你只需提供极简输入——**规定角色、目标与本地工程路径的 Prompt**——即可让顶层决策团队跨工程动态派生并管理受限子 Agent，在有界自主反馈闭环中迭代验收，通过可插拔的 Layer-2 执行适配器落地干活，并将所有可写子 Agent 派生与外部副作用严格收口在可持久化的 HITL 人工审批闸门之后。
+![AgentTeamGraph 多项目开源推广与渠道配置台](./docs/assets/growth-hub.png)
 
-> **项目当前状态（`v0.2.0` 已发布至 `main` → `v0.3.0-dev` 已在 `dev` 分支落地）**
-> - **已实现（`v0.2.0` — `main` 分支已上线）**：通用 `MissionSpec` 与 `AgentSpec`、`PolicyEngine`（本地目录路径沙箱 + 权限单调衰减）、`AgentManagerService`（运行时动态派生 / 更新 / 级联终止）、`orchestrator_graph.py` 有界自主反馈闭环（`StateGraph` + `Send()` + `Command` + `interrupt()` + `AsyncSqliteSaver`）、`LocalWorkspaceScanner`、声明式 `software_delivery` 与 `research_team` 预设及迁移后的 `solo_founder` 预设、`atg mission` / `atg agent` 命令行、9 个 `atg_*` MCP 工具（与 8 个 `atg_portfolio_*` 独立开发者预设工具共 17 个），以及 v0.2 REST API 与 HITL 审批恢复。完整设计见：[架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md) | [Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md)。
-> - **已实现（`v0.3.0-dev` — `dev` 分支已落地）**：三层 **Deep Agents 团队主管**运行时（`ExecutionMode.DEEP_AGENT`、可选依赖 `uv sync --extra deepagents` / `deepagents[quickjs]`、`SubAgentProfile`、QuickJS `CodeInterpreterMiddleware` 的 `task()` 并行扇出 + 由 `PolicyEngine` 映射的 `FilesystemPermission`）、旗舰三层预设 `deep_engineering_team`，以及 CLI / MCP 派生透出（`atg agent spawn --execution-mode deep_agent --members-json ...`、`atg_spawn_agent`）。
-> - **规划中（`v0.3.0` 后续）**：Web UI `MissionPromptBar` 与实时 `AgentTreePanel` 组织架构树面板、GIF 演示与发布打磨。
+**AgentTeamGraph** 把后台并行奔跑的多智能体变成可视化、可控的工程控制面：在 **《堆叠大陆（Stacklands）》风格实时牌桌** 与 **3D 星图** 上一眼看清本机正在工作的 **Antigravity 与 Codex** 主代理及几十个子代理的实时阶段、涉及文件与思路；以 LangGraph 有界反馈闭环、严格 `PolicyEngine` 路径沙箱与 SQLite 持久化人工审批守住安全边界；并内置 **开源推广与多渠道配置台（Growth Hub）** 集中管理多个 GitHub 项目的流量与社区发帖——**全程复用你现有订阅，零额外 LLM API Key**。
+
+> **当前已上线核心能力**
+> - **实时多 Agent 可视化看板（牌桌看板 + 3D 星图 + 分栏透视）**：通过只读观察器与 SSE 实时追踪本机 Antigravity 与 Codex 主会话、嵌套子代理叠卡、工作阶段（编码/测试/调研/巡检）、涉及文件、思路与动作流。
+> - **LangGraph 分层控制面与三层 Deep Agents**：通用 `MissionSpec` / `AgentSpec`、`PolicyEngine` 路径沙箱与权限单调衰减（`child <= parent`）、`StateGraph` + `Send()` + `interrupt()` + `AsyncSqliteSaver`、`ExecutionMode.DEEP_AGENT`，以及 17+ 零 API Key MCP 工具（`atg mcp`）。
+> - **并行 Worktree 进化实验室 & 多项目开源推广台（Growth Hub）**：支持隔离 git worktree 并行实验评分，并在控制面板内置 Layer-2 密钥隔离的 **开源推广** 页面，统一配置各论坛账号、生成差异化社区帖子并追踪 GitHub Stars 与流量来源。
+> - **架构蓝图**：[架构蓝图 (中文)](./docs/ARCHITECTURE_V0.2.zh-CN.md) | [Architecture Blueprint (EN)](./docs/ARCHITECTURE_V0.2.md)。
 
 ---
 
