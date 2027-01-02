@@ -84,9 +84,7 @@ def path_matches_pattern(rel_path: str, pattern: str) -> bool:
             return True
     if fnmatchcase(norm_path, norm_pat):
         return True
-    return "/" not in norm_pat and any(
-        fnmatchcase(seg, norm_pat) for seg in norm_path.split("/")
-    )
+    return "/" not in norm_pat and any(fnmatchcase(seg, norm_pat) for seg in norm_path.split("/"))
 
 
 def find_immutable_violations(

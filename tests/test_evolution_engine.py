@@ -367,9 +367,7 @@ async def test_experiments_api_and_mcp_dry_run_preview(tmp_path: Path) -> None:
     )
     # FastMCP returns either raw dict or text content blocks depending on version.
     payload_str = (
-        mcp_raw["result"]
-        if isinstance(mcp_raw, dict) and "result" in mcp_raw
-        else str(mcp_raw)
+        mcp_raw["result"] if isinstance(mcp_raw, dict) and "result" in mcp_raw else str(mcp_raw)
     )
     assert "80.0" in payload_str
 

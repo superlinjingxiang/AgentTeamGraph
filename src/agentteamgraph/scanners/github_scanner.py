@@ -215,6 +215,8 @@ class PortfolioScanner:
                 "-n",
                 "5",
                 "--pretty=format:%h|%cI|%s",
+                # Git must not inherit the MCP server's active stdin pipe on Windows.
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )

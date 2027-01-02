@@ -173,7 +173,9 @@ def build_cli_invocation(
     if extra_codex_args and is_codex_command(cmd_name):
         args = _insert_before_stdin(args, extra_codex_args)
 
-    uses_stdin = "-" in args or (is_codex_command(cmd_name) and "{prompt_file}" not in normalized_template)
+    uses_stdin = "-" in args or (
+        is_codex_command(cmd_name) and "{prompt_file}" not in normalized_template
+    )
     return CliInvocationSpec(
         command=cmd_name,
         binary=resolve_cli_binary(cmd_name),
@@ -381,7 +383,9 @@ class CliAgentAdapter(BaseSubprocessAdapter):
         model_override = str(work_order.payload.get("model") or profile.model or "").strip() or None
         working_dir = self._resolve_working_dir(work_order, ctx)
         output_file = (
-            ctx.artifacts_dir / "cli_agent_logs" / f"{work_order.id}_{Path(cmd_name).stem}.last_message.txt"
+            ctx.artifacts_dir
+            / "cli_agent_logs"
+            / f"{work_order.id}_{Path(cmd_name).stem}.last_message.txt"
         )
         spec = build_cli_invocation(
             cmd_name=cmd_name,

@@ -190,9 +190,7 @@ class PromptSubAgentRunner:
         lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
         summary = lines[0][:400] if lines else fallback.summary
         findings = [
-            line.lstrip("-*• ").strip()[:300]
-            for line in lines[1:]
-            if line.lstrip("-*• ").strip()
+            line.lstrip("-*• ").strip()[:300] for line in lines[1:] if line.lstrip("-*• ").strip()
         ][:6]
         return _SubAgentLLMFeedback(
             status="completed",
@@ -272,10 +270,13 @@ class PromptSubAgentRunner:
                 encoding="utf-8",
             )
 
-        ws_lines = "\n".join(
-            f"- {ws.name} ({ws.access_mode.value}): {self.policy.canonicalize_root(ws)}"
-            for ws in scoped_workspaces
-        ) or "- (no mounted workspaces)"
+        ws_lines = (
+            "\n".join(
+                f"- {ws.name} ({ws.access_mode.value}): {self.policy.canonicalize_root(ws)}"
+                for ws in scoped_workspaces
+            )
+            or "- (no mounted workspaces)"
+        )
         criteria_blob = "\n".join(f"- {c}" for c in assignment.acceptance_criteria) or "- None"
         focus_blob = "\n".join(f"- {p}" for p in assignment.focus_paths) or "- (all allowed paths)"
         prompt_text = (

@@ -195,9 +195,13 @@ class EvolutionEngine:
                 tokens_input=tok_in,
                 tokens_cached=tok_cached,
                 tokens_output=tok_out,
-                error=(outcome.stderr or outcome.final_message or f"exit={outcome.returncode}")[-600:],
+                error=(outcome.stderr or outcome.final_message or f"exit={outcome.returncode}")[
+                    -600:
+                ],
             )
-        summary_line = (outcome.final_message.splitlines()[0] if outcome.final_message else "").strip()
+        summary_line = (
+            outcome.final_message.splitlines()[0] if outcome.final_message else ""
+        ).strip()
         return CandidateExecutionResult(
             ok=True,
             summary=summary_line[:400],
@@ -510,14 +514,10 @@ class EvolutionEngine:
                         tokens_input=exec_res.tokens_input,
                         tokens_cached=exec_res.tokens_cached,
                         tokens_output=exec_res.tokens_output,
-                        verdict=(
-                            ExperimentVerdict.KEEP if accepted else ExperimentVerdict.DISCARD
-                        ),
+                        verdict=(ExperimentVerdict.KEEP if accepted else ExperimentVerdict.DISCARD),
                         reason=reason,
                         summary=exec_res.summary,
-                        lesson=(
-                            f"`{task.label}` ({task.hypothesis or 'candidate'}): {reason}"
-                        ),
+                        lesson=(f"`{task.label}` ({task.hypothesis or 'candidate'}): {reason}"),
                     )
                 finally:
                     if handle is not None:
@@ -544,18 +544,21 @@ class EvolutionEngine:
         ]
 
         if mode == EvolutionMode.SPLIT:
-            gen_verdict, metric_after, winner_patch_path, gen_lesson = (
-                await self._integrate_split_candidates(
-                    repo_root=repo_root,
-                    base_commit=head_sha,
-                    experiment_id=exp_id,
-                    evaluator=evaluator,
-                    baseline_metric=metric_before,
-                    all_records=candidate_records,
-                    passing=passing,
-                    patches_dir=patches_dir,
-                    require_hitl_review=require_hitl_review,
-                )
+            (
+                gen_verdict,
+                metric_after,
+                winner_patch_path,
+                gen_lesson,
+            ) = await self._integrate_split_candidates(
+                repo_root=repo_root,
+                base_commit=head_sha,
+                experiment_id=exp_id,
+                evaluator=evaluator,
+                baseline_metric=metric_before,
+                all_records=candidate_records,
+                passing=passing,
+                patches_dir=patches_dir,
+                require_hitl_review=require_hitl_review,
             )
             if gen_verdict in {ExperimentVerdict.KEEP, ExperimentVerdict.PENDING_REVIEW}:
                 winner_id = ",".join(c.candidate_id for c in passing)
@@ -621,7 +624,11 @@ class EvolutionEngine:
         direction: MetricDirection,
     ) -> CandidateRunRecord:
         def _rank_key(rec: CandidateRunRecord) -> tuple[float, float]:
-            val = rec.eval_result.metric_value if rec.eval_result and rec.eval_result.metric_value is not None else 0.0
+            val = (
+                rec.eval_result.metric_value
+                if rec.eval_result and rec.eval_result.metric_value is not None
+                else 0.0
+            )
             signed = val if direction == MetricDirection.MAXIMIZE else -val
             # Higher signed metric wins; tie-break by faster agent wall time.
             return (signed, -rec.agent_elapsed_s)
@@ -722,9 +729,7 @@ class EvolutionEngine:
             merged_patch = patches_dir / "combined_split.patch"
             merged_patch.write_text(combined_diff.patch_text, encoding="utf-8")
             final_verdict = (
-                ExperimentVerdict.PENDING_REVIEW
-                if require_hitl_review
-                else ExperimentVerdict.KEEP
+                ExperimentVerdict.PENDING_REVIEW if require_hitl_review else ExperimentVerdict.KEEP
             )
             for rec in passing:
                 rec.verdict = final_verdict
